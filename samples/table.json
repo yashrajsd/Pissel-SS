@@ -1,0 +1,484 @@
+{
+  "schema_version": "1.0",
+  "width": 760,
+  "height": 220,
+  "elements": [
+    {
+      "id": "el-1",
+      "type": "table",
+      "text": "Service | Port | Latency\nGateway | 8080 | 12ms\nIndexer | 9090 | 28ms\nWorker | 7070 | 41 ms",
+      "bbox": {
+        "x": 31,
+        "y": 36,
+        "width": 528,
+        "height": 129
+      },
+      "confidence": 0,
+      "table": {
+        "has_header": true,
+        "rows": [
+          [
+            {
+              "text": "Service",
+              "bbox": {
+                "x": 33,
+                "y": 36,
+                "width": 68,
+                "height": 16
+              },
+              "row": 0,
+              "col": 0,
+              "confidence": 0
+            },
+            {
+              "text": "Port",
+              "bbox": {
+                "x": 266,
+                "y": 37,
+                "width": 40,
+                "height": 15
+              },
+              "row": 0,
+              "col": 1,
+              "confidence": 0
+            },
+            {
+              "text": "Latency",
+              "bbox": {
+                "x": 485,
+                "y": 37,
+                "width": 74,
+                "height": 20
+              },
+              "row": 0,
+              "col": 2,
+              "confidence": 0
+            }
+          ],
+          [
+            {
+              "text": "Gateway",
+              "bbox": {
+                "x": 31,
+                "y": 78,
+                "width": 60,
+                "height": 15
+              },
+              "row": 1,
+              "col": 0,
+              "confidence": 0
+            },
+            {
+              "text": "8080",
+              "bbox": {
+                "x": 263,
+                "y": 78,
+                "width": 35,
+                "height": 11
+              },
+              "row": 1,
+              "col": 1,
+              "confidence": 0
+            },
+            {
+              "text": "12ms",
+              "bbox": {
+                "x": 484,
+                "y": 78,
+                "width": 37,
+                "height": 11
+              },
+              "row": 1,
+              "col": 2,
+              "confidence": 0
+            }
+          ],
+          [
+            {
+              "text": "Indexer",
+              "bbox": {
+                "x": 32,
+                "y": 115,
+                "width": 50,
+                "height": 12
+              },
+              "row": 2,
+              "col": 0,
+              "confidence": 0
+            },
+            {
+              "text": "9090",
+              "bbox": {
+                "x": 263,
+                "y": 116,
+                "width": 35,
+                "height": 11
+              },
+              "row": 2,
+              "col": 1,
+              "confidence": 0
+            },
+            {
+              "text": "28ms",
+              "bbox": {
+                "x": 484,
+                "y": 116,
+                "width": 37,
+                "height": 11
+              },
+              "row": 2,
+              "col": 2,
+              "confidence": 0
+            }
+          ],
+          [
+            {
+              "text": "Worker",
+              "bbox": {
+                "x": 31,
+                "y": 153,
+                "width": 52,
+                "height": 12
+              },
+              "row": 3,
+              "col": 0,
+              "confidence": 0
+            },
+            {
+              "text": "7070",
+              "bbox": {
+                "x": 263,
+                "y": 154,
+                "width": 35,
+                "height": 11
+              },
+              "row": 3,
+              "col": 1,
+              "confidence": 0
+            },
+            {
+              "text": "41 ms",
+              "bbox": {
+                "x": 483,
+                "y": 154,
+                "width": 38,
+                "height": 11
+              },
+              "row": 3,
+              "col": 2,
+              "confidence": 0
+            }
+          ]
+        ],
+        "num_rows": 4,
+        "num_cols": 3
+      },
+      "metadata": {
+        "cols": 3,
+        "rows": 4
+      }
+    }
+  ],
+  "raw_ocr": {
+    "engine": "windows.media.ocr",
+    "language": "user-default",
+    "image_width": 760,
+    "image_height": 220,
+    "full_text": "Service Gateway Indexer Worker Port 8080 9090 7070 Latency 12ms 28ms 41 ms",
+    "lines": [
+      {
+        "text": "Service",
+        "bbox": {
+          "x": 33,
+          "y": 36,
+          "width": 68,
+          "height": 16
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Service",
+            "bbox": {
+              "x": 33,
+              "y": 36,
+              "width": 68,
+              "height": 16
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "Gateway",
+        "bbox": {
+          "x": 31,
+          "y": 78,
+          "width": 60,
+          "height": 15
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Gateway",
+            "bbox": {
+              "x": 31,
+              "y": 78,
+              "width": 60,
+              "height": 15
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "Indexer",
+        "bbox": {
+          "x": 32,
+          "y": 115,
+          "width": 50,
+          "height": 12
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Indexer",
+            "bbox": {
+              "x": 32,
+              "y": 115,
+              "width": 50,
+              "height": 12
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "Worker",
+        "bbox": {
+          "x": 31,
+          "y": 153,
+          "width": 52,
+          "height": 12
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Worker",
+            "bbox": {
+              "x": 31,
+              "y": 153,
+              "width": 52,
+              "height": 12
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "Port",
+        "bbox": {
+          "x": 266,
+          "y": 37,
+          "width": 40,
+          "height": 15
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Port",
+            "bbox": {
+              "x": 266,
+              "y": 37,
+              "width": 40,
+              "height": 15
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "8080",
+        "bbox": {
+          "x": 263,
+          "y": 78,
+          "width": 35,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "8080",
+            "bbox": {
+              "x": 263,
+              "y": 78,
+              "width": 35,
+              "height": 11
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "9090",
+        "bbox": {
+          "x": 263,
+          "y": 116,
+          "width": 35,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "9090",
+            "bbox": {
+              "x": 263,
+              "y": 116,
+              "width": 35,
+              "height": 11
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "7070",
+        "bbox": {
+          "x": 263,
+          "y": 154,
+          "width": 35,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "7070",
+            "bbox": {
+              "x": 263,
+              "y": 154,
+              "width": 35,
+              "height": 11
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "Latency",
+        "bbox": {
+          "x": 485,
+          "y": 37,
+          "width": 74,
+          "height": 20
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "Latency",
+            "bbox": {
+              "x": 485,
+              "y": 37,
+              "width": 74,
+              "height": 20
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "12ms",
+        "bbox": {
+          "x": 484,
+          "y": 78,
+          "width": 37,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "12ms",
+            "bbox": {
+              "x": 484,
+              "y": 78,
+              "width": 37,
+              "height": 11
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "28ms",
+        "bbox": {
+          "x": 484,
+          "y": 116,
+          "width": 37,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "28ms",
+            "bbox": {
+              "x": 484,
+              "y": 116,
+              "width": 37,
+              "height": 11
+            },
+            "confidence": 0
+          }
+        ]
+      },
+      {
+        "text": "41 ms",
+        "bbox": {
+          "x": 483,
+          "y": 154,
+          "width": 38,
+          "height": 11
+        },
+        "confidence": 0,
+        "words": [
+          {
+            "text": "41",
+            "bbox": {
+              "x": 483,
+              "y": 154,
+              "width": 15,
+              "height": 11
+            },
+            "confidence": 0
+          },
+          {
+            "text": "ms",
+            "bbox": {
+              "x": 502,
+              "y": 157,
+              "width": 19,
+              "height": 8
+            },
+            "confidence": 0
+          }
+        ]
+      }
+    ],
+    "confidence": 0,
+    "duration_ms": 98
+  },
+  "metadata": {
+    "ocr_engine": "windows.media.ocr",
+    "ocr_language": "user-default",
+    "developer_mode": false,
+    "ai_enhanced": false,
+    "ocr_duration_ms": 98,
+    "layout_duration_ms": 0,
+    "total_duration_ms": 99,
+    "average_confidence": 0,
+    "processed_at": "2026-12-28T13:20:43.3991779Z"
+  },
+  "source": {
+    "kind": "image_file",
+    "file_path": "tests\\fixtures\\table.png",
+    "captured_at": "2026-12-28T13:20:43.2992133Z",
+    "persisted_file": true
+  }
+}

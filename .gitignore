@@ -1,0 +1,17 @@
+# Go build and test outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local environment and logs
+.env
+.env.*
+*.log
+
+# Operating system files
+Thumbs.db
+Desktop.ini
+.DS_Store
