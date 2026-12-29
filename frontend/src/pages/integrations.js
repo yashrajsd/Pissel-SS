@@ -26,30 +26,32 @@ export function renderIntegrations(container, ctx) {
     <div class="page-enter">
       <div class="page-header">
         <div>
-          <h1 class="page-title">AI Integrations & MCP</h1>
-          <p class="page-subtitle">Manage the embedded localhost MCP server and connect your coding assistants with zero terminal commands.</p>
+          <h1 class="page-title">Connections</h1>
+          <p class="page-subtitle">Connect your coding assistants through local MCP.</p>
         </div>
       </div>
 
       <section class="card mcp-control-card">
         <div style="display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <label class="switch" title="Enable AI Integration (starts/stops local MCP server)">
-              <input type="checkbox" id="mcp-enable-toggle" ${running ? "checked" : ""} />
+            <label class="switch" title="Local MCP server (starts/stops local MCP server)">
+              <input type="checkbox" id="mcp-enable-toggle" aria-label="Local MCP server" ${running ? "checked" : ""} />
               <span class="switch-track"></span>
             </label>
-            <strong style="font-size:15px">Enable AI Integration</strong>
+            <strong style="font-size:15px">Local MCP server</strong>
             <span class="badge ${stateBadgeClass}">
               <span class="status-dot ${escapeHTML(mcp.state)}"></span>
               ${escapeHTML(stateLabel)}
             </span>
           </div>
+          <details id="server-info" class="fold"><summary>Server details</summary>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-secondary)">
             <span>Endpoint:</span>
             <span class="endpoint-chip">${escapeHTML(mcp.endpoint || `http://127.0.0.1:${mcp.port}/mcp`)}</span>
             <button class="btn btn-sm" id="mcp-copy-endpoint" type="button">${icons.copy} Copy</button>
             <span>Transport: <strong>${escapeHTML(mcp.transport || "streamable-http")}</strong> · ${mcp.tool_count || 6} scoped tools</span>
           </div>
+          <p>Only local apps can connect. New AI capture requests require approval.</p></details>
           ${mcp.last_error ? `<div class="badge danger">${escapeHTML(mcp.last_error)}</div>` : ""}
         </div>
 
@@ -61,24 +63,30 @@ export function renderIntegrations(container, ctx) {
         </div>
       </section>
 
-      <section class="card" style="margin-bottom:18px;padding:14px 18px;background:var(--bg-subtle)">
-        <div style="display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-secondary)">
-          ${icons.shield}
-          <span><strong>Security guarantee:</strong> Localhost-only binding (127.0.0.1). No arbitrary shell or filesystem tools are exposed. AI-initiated fresh captures always require your explicit click to approve in this app.</span>
-        </div>
-      </section>
-
       <section class="grid-2">
         ${integrations.map((client) => `
           <div class="card integration-card">
             <div class="integration-head">
               <div>
                 <h3 class="integration-name">${escapeHTML(client.name)}</h3>
-                <p class="integration-desc">${escapeHTML(client.description)}</p>
               </div>
-              <span class="badge">${escapeHTML(client.transport)}</span>
+              <span class="badge ${client.connected ? "success" : ""}">${client.connected ? "Connected" : client.configured ? "Configured" : client.installed ? "Installed" : "Not detected"}</span>
+            </div>
+            <div class="btn-row">
+              ${client.auto_configurable ? `
+                <button class="btn btn-primary btn-sm" data-connect="${escapeHTML(client.id)}" type="button">
+                  ${client.configured ? "Reconfigure" : "Connect"}
+                </button>
+              ` : ""}
+              <button class="btn btn-sm" data-test="${escapeHTML(client.id)}" type="button">Test Connection</button>
+              <button class="btn btn-sm" data-copy-snippet="${escapeHTML(client.id)}" type="button">${icons.copy} Copy Config</button>
+              ${client.configured && client.auto_configurable ? `
+                <button class="btn btn-danger btn-sm" data-disconnect="${escapeHTML(client.id)}" type="button">Disconnect</button>
+              ` : ""}
             </div>
 
+            <details class="fold" id="client-${escapeHTML(client.id)}"><summary>Configuration details</summary>
+              <p>${escapeHTML(client.description)} &middot; ${escapeHTML(client.transport)}</p>
             <div class="status-pills">
               <span class="badge ${client.installed ? "info" : ""}">${client.installed ? "Installed" : "Not detected"}</span>
               <span class="badge ${client.configured ? "info" : ""}">${client.configured ? "Configured" : "Not configured"}</span>
@@ -93,21 +101,8 @@ export function renderIntegrations(container, ctx) {
               ${client.last_error ? `<div style="color:var(--danger)"><strong>Last error:</strong> ${escapeHTML(client.last_error)}</div>` : ""}
             </div>
 
-            <div class="btn-row">
-              ${client.auto_configurable ? `
-                <button class="btn btn-primary btn-sm" data-connect="${escapeHTML(client.id)}" type="button">
-                  ${client.configured ? "Reconfigure" : "Connect"}
-                </button>
-              ` : ""}
-              <button class="btn btn-sm" data-test="${escapeHTML(client.id)}" type="button">Test Connection</button>
-              <button class="btn btn-sm" data-copy-snippet="${escapeHTML(client.id)}" type="button">${icons.copy} Copy Config</button>
-              ${client.configured && client.auto_configurable ? `
-                <button class="btn btn-danger btn-sm" data-disconnect="${escapeHTML(client.id)}" type="button">Disconnect</button>
-              ` : ""}
-            </div>
-
             <pre class="snippet-box">${escapeHTML(client.snippet || "")}</pre>
-            ${client.notes ? `<div style="font-size:11.5px;color:var(--text-muted)">${escapeHTML(client.notes)}</div>` : ""}
+            ${client.notes ? `<div style="font-size:11.5px;color:var(--text-muted)">${escapeHTML(client.notes)}</div>` : ""}</details>
           </div>
         `).join("")}
       </section>

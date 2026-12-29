@@ -688,6 +688,25 @@ func (s *Service) ToggleAI() bool {
 	return next
 }
 
+// ClaimExplainIntro shows the introduction in only one desktop window, even
+// when the tray opens multiple windows with different localhost origins.
+func (s *Service) ClaimExplainIntro() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cfg.ExplainIntroSeen {
+		return false, nil
+	}
+	next := s.cfg
+	next.ExplainIntroSeen = true
+	if s.cfgPath != "" {
+		if err := SaveConfig(s.cfgPath, next); err != nil {
+			return false, err
+		}
+	}
+	s.cfg = next
+	return !next.Explain.Enabled, nil
+}
+
 // UpdateConfig replaces user configuration, rebinds live managers, applies Windows startup
 // preference when requested, and persists config.json atomically.
 func (s *Service) UpdateConfig(ctx context.Context, next Config) error {
@@ -695,6 +714,7 @@ func (s *Service) UpdateConfig(ctx context.Context, next Config) error {
 	var prev Config
 	s.mu.Lock()
 	prev = s.cfg
+	next.ExplainIntroSeen = prev.ExplainIntroSeen || next.Explain.Enabled
 	s.cfg = next
 	s.pipeline.AI = BuildAIProvider(next.AI)
 	path := s.cfgPath

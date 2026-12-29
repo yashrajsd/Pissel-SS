@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/document"
 )
 
@@ -67,6 +68,8 @@ type Config struct {
 	OCRLanguage      string                     `json:"ocr_language"` // legacy alias kept in sync
 	OCR              OCRConfig                  `json:"ocr"`
 	Preprocess       document.PreprocessOptions `json:"preprocess"`
+	ExplainIntroSeen bool                       `json:"explain_intro_seen"`
+	Explain          ai.ExplainConfig           `json:"explain"`
 	AI               AIConfig                   `json:"ai"`
 	MCP              MCPConfig                  `json:"mcp"`
 	Theme            string                     `json:"theme"` // "light" default

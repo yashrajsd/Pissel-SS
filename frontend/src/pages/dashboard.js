@@ -1,160 +1,136 @@
-import { escapeHTML, formatRelative, icons } from "../components/ui.js";
+import { escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
+import { bindRoute } from "../components/route.js";
+import { api } from "../services/api.js";
 
-export function renderDashboard(container, ctx) {
-  const { state, actions } = ctx;
-  const mcp = state.mcp || { state: "stopped", tool_count: 6, clients: [] };
-  const history = state.history || [];
-  const activity = (state.activity || []).slice(0, 7);
+const artwork = `<svg class="capture-art" viewBox="0 0 230 144" fill="none" aria-hidden="true">
+  <g stroke-linejoin="round">
+    <g class="sheet" transform="rotate(-10 109 72)">
+      <rect x="63" y="19" width="91" height="104" rx="10" stroke="#b1c1de" fill="#e7eefc"/>
+      <rect x="69" y="15" width="91" height="104" rx="10" stroke="#b1c1de" fill="white"/>
+      <text x="81" y="66" font-family="Georgia,serif" font-size="47" letter-spacing="-3" fill="#263c68">Aa</text>
+      <path d="M84 80h60M84 90h52M84 100h36" stroke="#becbe3" stroke-linecap="round" stroke-width="4"/>
+    </g>
+    <rect x="47" y="31" width="134" height="72" stroke="#3969db" fill="#517eff" fill-opacity=".07" stroke-dasharray="4 3"/>
+    <path class="scan" d="M48 70H181" stroke="#487bf3" stroke-width="2"/>
+    <g stroke="#3867d3" stroke-width="1.6" fill="white">
+      <rect x="43" y="27" width="8" height="8" rx="2"/><rect x="177" y="27" width="8" height="8" rx="2"/>
+      <rect x="43" y="99" width="8" height="8" rx="2"/><rect x="177" y="99" width="8" height="8" rx="2"/>
+    </g>
+    <path class="pointer" d="M166 84l31 17-14 4-6 14z" fill="#172846" stroke="#fff" stroke-width="3"/>
+  </g>
+</svg>`;
+
+export function renderDashboard(container, { state, actions }) {
+  const { history, config, mcp } = state;
+  const current = history.find(c => c.id === state.selectedCaptureId) || history[0];
+  const engine = (state.ocr_engines || []).find(e => e.id === state.ocr_active_engine)?.name ||
+    ({windows_ocr:"Windows OCR", paddle_ocr:"PaddleOCR"})[state.ocr_active_engine] || state.ocr_active_engine;
+  const status = state.ocr_status;
+  const busy = ["capturing", "processing"].includes(status);
+  const hotkey = (config.hotkey || "Ctrl+Shift+X").split("+").map(k => `<kbd>${esc(k)}</kbd>`).join("");
+  const active = mcp.state === "running";
   const integrations = state.integrations || [];
-  const configuredCount = integrations.filter((i) => i.configured).length;
-  const verifiedCount = integrations.filter((i) => i.verified).length;
-  const ocrStatus = state.ocr_status || "ready";
-
-  const mcpLabel = {
-    running: "Running",
-    starting: "Starting…",
-    restarting: "Restarting…",
-    error: "Error",
-    stopped: "Stopped",
-  }[mcp.state] || "Stopped";
-
+  const title = c => (c.plain_text || c.markdown || "").trim().split(/\r?\n/)[0].slice(0, 90) || "Untitled capture";
   container.innerHTML = `
-    <div class="page-enter">
+    <div class="workspace page-enter">
       <div class="page-header">
-        <div>
-          <h1 class="page-title">Welcome back</h1>
-          <p class="page-subtitle">Capture anything on screen, extract its structure locally, and share it with your AI coding assistant.</p>
-        </div>
-        <div class="btn-row">
-          <button class="btn" id="dash-open-integrations" type="button">${icons.plug} Integrations</button>
-          <button class="btn" id="dash-open-settings" type="button">${icons.settings} Settings</button>
-        </div>
+        <h1 class="page-title">Capture</h1>
+        <button class="engine-link" id="dash-ocr" title="Manage OCR engines" type="button">
+          <span class="status-dot ${esc(status)}"></span>${esc(engine)} <span aria-hidden="true">›</span>
+        </button>
       </div>
-
-      ${state.ocr_restore_warning ? `<div class="card btn-row" style="margin-bottom:16px">
-        <span>Windows OCR is in use while PaddleOCR needs setup.</span>
-        <button class="btn btn-primary btn-sm" id="dash-ocr">Set up PaddleOCR</button>
-      </div>` : ""}
-      <section class="hero-card">
-        <div>
-          <h2 class="hero-title">Turn pixels into structured context</h2>
-          <p class="hero-desc">
-            Select any screen region with <span class="kbd">${escapeHTML(state.config?.hotkey || "Ctrl+Shift+X")}</span> or click Capture.
-            Offline OCR and layout analysis run completely in memory — nothing is saved unless you export it.
-          </p>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-primary btn-lg" id="dash-capture-btn" type="button">
-            ${icons.capture}
-            Capture Region
+      ${state.ocr_restore_warning ? '<button type="button" class="setup-note">Using Windows OCR · Set up PaddleOCR &rarr;</button>' : ""}
+      <section class="capture-surface">
+        <div class="capture-stage">
+          <div class="capture-tools">
+            <h2>Screen to text</h2>
+            <p>Select an area to extract text, code or tables.</p>
+          <button class="btn btn-primary" id="dash-capture-btn" type="button" ${busy ? "disabled" : ""}>
+            ${icons.capture} ${busy ? status === "processing" ? "Reading text…" : "Selecting…" : "Capture region"} <span class="shortcut">${hotkey}</span>
           </button>
-        </div>
-      </section>
-
-      <section class="grid-3">
-        <div class="card stat-card">
-          <div class="stat-label">OCR Engine <span>${escapeHTML(state.ocr_engines?.find(e => e.id === state.ocr_active_engine)?.name || state.ocr_active_engine)}</span></div>
-          <div class="stat-value">
-            <span class="status-dot ${escapeHTML(ocrStatus)}"></span>
-            ${escapeHTML(ocrStatus.charAt(0).toUpperCase() + ocrStatus.slice(1))}
+          <button class="explain-shortcut" title="Screen Explain settings">${icons.spark} ${config.explain?.enabled ? "Screen Explain · Ctrl + Shift + Q" : "Set up Screen Explain"}</button>
           </div>
-          <div class="stat-meta">100% offline · ${state.config?.developer_mode ? "Developer mode ON" : "Standard mode"}</div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="stat-label">MCP Server <span>Localhost</span></div>
-          <div class="stat-value">
-            <span class="status-dot ${escapeHTML(mcp.state)}"></span>
-            ${escapeHTML(mcpLabel)}
-          </div>
-          <div class="stat-meta">${mcp.state === "running" ? escapeHTML(mcp.endpoint) : "Enable in Integrations to connect IDEs"}</div>
-        </div>
-
-        <div class="card stat-card">
-          <div class="stat-label">AI Integrations <span>MCP clients</span></div>
-          <div class="stat-value">${configuredCount} configured · ${verifiedCount} verified</div>
-          <div class="stat-meta">${(mcp.clients || []).length} active session(s) · ${mcp.total_calls || 0} calls</div>
-        </div>
-      </section>
-
-      <section class="grid-dash">
-        <div class="card">
-          <div class="section-heading">
-            <span>Recent Captures</span>
-            ${history.length ? `<button class="btn btn-sm" id="dash-view-latest" type="button">Open Viewer</button>` : ""}
-          </div>
-          ${history.length === 0 ? `
-            <div class="empty-state">
-              <div class="empty-icon">${icons.capture}</div>
-              <p class="empty-title">No captures yet</p>
-              <p class="empty-desc">Press <span class="kbd">${escapeHTML(state.config?.hotkey || "Ctrl+Shift+X")}</span> or click Capture Region to extract your first screenshot.</p>
-              <button class="btn btn-primary btn-sm" id="dash-empty-capture" type="button">${icons.capture} Capture Region</button>
-            </div>
-          ` : `
-            <div class="recent-list">
-              ${history.slice(0, 6).map((c) => {
-                const title = firstLine(c.plain_text || c.markdown) || `${c.document?.width || 0}×${c.document?.height || 0} capture`;
-                return `
-                  <button class="recent-item" data-open-capture="${escapeHTML(c.id)}" type="button">
-                    <div style="min-width:0">
-                      <div class="recent-title">${escapeHTML(title)}</div>
-                      <div class="recent-meta">${c.document?.width || 0}×${c.document?.height || 0} px · ${c.document?.elements?.length || 0} root nodes · ${c.document?.metadata?.total_duration_ms || 0} ms</div>
-                    </div>
-                    <span class="badge">${escapeHTML(formatRelative(c.captured_at))}</span>
-                  </button>
-                `;
-              }).join("")}
-            </div>
-          `}
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:14px">
-          <div class="card">
-            <div class="section-heading"><span>Quick Actions</span></div>
-            <div class="btn-row">
-              <button class="btn btn-sm" id="qa-toggle-dev" type="button">Dev Mode: ${state.config?.developer_mode ? "ON" : "OFF"}</button>
-              <button class="btn btn-sm" id="qa-toggle-mcp" type="button">${mcp.state === "running" ? "Stop MCP" : "Start MCP"}</button>
-              ${history.length ? `<button class="btn btn-sm" id="qa-copy-md" type="button">${icons.copy} Copy Last MD</button>` : ""}
+          <div class="capture-visual" aria-hidden="true">
+            ${artwork}
+            <svg class="convert-arrow" width="50" height="30" viewBox="0 0 50 30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path stroke-dasharray="2 5" d="M3 15h37"/><path d="m36 9 6 6-6 6"/>
+            </svg>
+            <div class="output-art">
+              <div>${icons.doc} <span>Text</span> ${icons.check}</div>
+              <i></i><i></i><i></i><i></i>
             </div>
           </div>
-
-          <div class="card">
-            <div class="section-heading"><span>Recent Activity</span></div>
-            ${activity.length === 0 ? `
-              <p class="empty-desc" style="margin:0">Activity will appear here as you capture regions, run OCR, or connect MCP clients.</p>
-            ` : `
-              <div class="activity-list">
-                ${activity.map((a) => `
-                  <div class="activity-item">
-                    <span class="status-dot ${a.kind === "error" ? "error" : a.kind === "mcp" ? "running" : "ready"}" style="margin-top:5px"></span>
-                    <span>${escapeHTML(a.message)}</span>
-                    <span class="activity-time">${escapeHTML(formatRelative(a.timestamp))}</span>
-                  </div>
-                `).join("")}
-              </div>
-            `}
-          </div>
         </div>
+        <div class="route"></div>
       </section>
-    </div>
-  `;
-
-  container.querySelector("#dash-capture-btn")?.addEventListener("click", () => actions.triggerCapture());
-  container.querySelector("#dash-empty-capture")?.addEventListener("click", () => actions.triggerCapture());
-  container.querySelector("#dash-open-integrations")?.addEventListener("click", () => actions.navigate("integrations"));
-  container.querySelector("#dash-open-settings")?.addEventListener("click", () => actions.navigate("settings"));
-  container.querySelector("#dash-view-latest")?.addEventListener("click", () => actions.openCapture(history[0].id));
-  container.querySelectorAll("[data-open-capture]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.openCapture(btn.dataset.openCapture));
+      <div class="session-layout">
+      <section class="recents">
+        <div class="section-heading"><span>Recent captures</span>
+          ${current ? `<span class="session-count">${history.length} this session</span>` : ""}
+        </div>
+        ${!current ? `<div class="empty-strip">${icons.doc} <span>No captures in this session yet.</span></div>` :
+        `<div class="capture-list">${history.map(c => `
+          <div class="capture-line ${current.id === c.id ? "selected" : ""}">
+            <button type="button" class="pick-capture" data-select="${esc(c.id)}" aria-pressed="${current.id === c.id}">
+              <img src="${esc(api.thumbnailURL(c.id))}" alt="" loading="lazy">
+              <span class="capture-title">${esc(title(c))}</span><time>${esc(formatRelative(c.captured_at))}</time>
+            </button>
+            <button class="quiet-btn" type="button" data-open-capture="${esc(c.id)}" aria-label="Open ${esc(title(c))}">Open ↗</button>
+          </div>`).join("")}</div>`}
+      </section>
+      <section class="text-peek">
+        ${current ? `
+          <div class="section-heading"><span>Text preview</span>
+            <button type="button" class="quiet-btn" id="copy-preview" ${current.plain_text?.trim() ? "" : "disabled"}>${icons.copy} Copy text</button>
+          </div>
+          <pre>${esc((current.plain_text || "").trim() || "No text detected.")}</pre>` : `
+          <div class="section-heading"><span>Capture preferences</span></div>
+          <button type="button" class="preference-link" data-setting="auto_copy">
+            ${icons.copy}<span>Auto-copy</span><strong>${config.auto_copy ? "On" : "Off"}</strong><span aria-hidden="true">&rsaquo;</span>
+          </button>
+          <button type="button" class="preference-link" data-setting="default_format">
+            ${icons.save}<span>Export format</span><strong>${config.default_format === "json" ? "JSON" : "Markdown"}</strong><span aria-hidden="true">&rsaquo;</span>
+          </button>
+          <button type="button" class="preference-link" data-setting="ocr_language">
+            ${icons.doc}<span>OCR language</span><strong>${esc(config.ocr_language || "System default")}</strong><span aria-hidden="true">&rsaquo;</span>
+          </button>`}
+      </section>
+      </div>
+      <details class="fold" id="workspace-details"><summary>More details</summary>
+        <div class="detail-content">
+          <p>${esc(engine)} · ${esc(status)} · ${config.developer_mode ? "Developer" : "Standard"} mode</p>
+          <p>MCP ${esc(mcp.state)} ${active ? esc(mcp.endpoint) : ""} · ${mcp.clients?.length || 0} sessions · ${mcp.total_calls || 0} calls</p>
+          <p>${integrations.filter(i=>i.configured).length} apps configured · ${integrations.filter(i=>i.verified).length} verified</p>
+          <div class="btn-row">
+            <button class="btn btn-sm" id="qa-toggle-dev">${config.developer_mode ? "Disable" : "Enable"} developer mode</button>
+            <button class="btn btn-sm" id="qa-toggle-mcp">${active ? "Stop" : "Start"} MCP</button>
+            ${history.length ? '<button class="btn btn-sm" id="qa-copy-md">Copy latest Markdown</button>' : ""}
+          </div>
+          <h3>Activity</h3>
+          ${(state.activity || []).slice(0,7).map(a=>`<div class="log-line"><span>${esc(a.message)}</span><time>${esc(formatRelative(a.timestamp))}</time></div>`).join("") || "No activity yet"}
+        </div>
+      </details>
+    </div>`;
+  const click = (selector, fn) => container.querySelector(selector)?.addEventListener("click", fn);
+  click("#dash-capture-btn", () => actions.triggerCapture());
+  click(".explain-shortcut", () => actions.showExplainSettings(false));
+  click("#copy-preview", () => actions.copyCapture(current.id, "text"));
+  container.querySelectorAll(".preference-link").forEach(button => {
+    button.onclick = () => {
+      actions.navigate("settings");
+      const field = container.querySelector(`[name="${button.dataset.setting}"]`);
+      const panel = field.closest("details");
+      if (panel) panel.open = true;
+      field.focus();
+      field.closest(".setting-row").scrollIntoView({ block: "center" });
+    };
   });
-  container.querySelector("#dash-ocr")?.addEventListener("click", () => actions.navigate("ocr"));
-  container.querySelector("#qa-toggle-dev")?.addEventListener("click", () => actions.toggleDevMode());
-  container.querySelector("#qa-toggle-mcp")?.addEventListener("click", () => actions.toggleMCP());
-  container.querySelector("#qa-copy-md")?.addEventListener("click", () => actions.copyCapture(history[0].id, "markdown"));
-}
-
-function firstLine(text) {
-  if (!text) return "";
-  const line = text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "";
-  return line.slice(0, 72);
+  click("#dash-ocr", () => actions.navigate("ocr"));
+  click(".setup-note", () => actions.navigate("ocr"));
+  click("#qa-toggle-dev", () => actions.toggleDevMode());
+  click("#qa-toggle-mcp", () => actions.toggleMCP());
+  click("#qa-copy-md", () => actions.copyCapture(history[0].id, "markdown"));
+  container.querySelectorAll("[data-open-capture]").forEach(btn => btn.onclick = () => actions.openCapture(btn.dataset.openCapture));
+  container.querySelectorAll("[data-select]").forEach(btn => btn.onclick = () => actions.selectCapture(btn.dataset.select));
+  bindRoute(container, state, current);
 }

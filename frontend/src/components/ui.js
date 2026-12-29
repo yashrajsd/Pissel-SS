@@ -44,7 +44,8 @@ export function showToast(message, kind = "default") {
   if (!root) return;
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = message;
+  if (kind === "success") el.innerHTML = icons.check;
+  el.append(document.createTextNode(message));
   root.appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";
@@ -55,6 +56,8 @@ export function showToast(message, kind = "default") {
 
 export function openModal({ title, bodyHTML, footerButtons = [], onClose }) {
   const root = document.getElementById("modal-root");
+  const previous = document.activeElement;
+  document.getElementById("app").inert = true;
   root.innerHTML = `
     <div class="modal" role="dialog" aria-modal="true" aria-label="${escapeHTML(title)}">
       <div class="modal-header">
@@ -68,7 +71,12 @@ export function openModal({ title, bodyHTML, footerButtons = [], onClose }) {
   root.classList.remove("hidden");
   root.setAttribute("aria-hidden", "false");
 
+  const card = root.querySelector(".modal");
   const close = () => {
+    if (!card.isConnected) return;
+    root.onkeydown = null;
+    document.getElementById("app").inert = false;
+    previous?.focus({ preventScroll:true });
     root.classList.add("hidden");
     root.setAttribute("aria-hidden", "true");
     root.innerHTML = "";
@@ -92,5 +100,14 @@ export function openModal({ title, bodyHTML, footerButtons = [], onClose }) {
     });
     footer.appendChild(btn);
   }
+  root.onkeydown = event => {
+    if (event.key === "Escape") close();
+    if (event.key !== "Tab") return;
+    const nodes = [...card.querySelectorAll("button:enabled, input:enabled, select:enabled, a[href], textarea:enabled")];
+    const first = nodes[0], last = nodes.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  };
+  root.querySelector("[data-modal-close]").focus();
   return close;
 }

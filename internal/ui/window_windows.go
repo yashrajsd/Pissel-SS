@@ -67,7 +67,7 @@ func OpenDesktopWindow(url string) error {
 			_ = os.MkdirAll(profileDir, 0o700)
 			cmd := exec.Command(p,
 				"--app="+url,
-				"--window-size=1240,820",
+				"--window-size=1160,730",
 				"--user-data-dir="+profileDir,
 				"--disable-features=msEdgeSidebarV2",
 				"--no-first-run",

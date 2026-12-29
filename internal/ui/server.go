@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/app"
 	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/internal/integration"
@@ -26,6 +27,12 @@ import (
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
 )
+
+type destination struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	handle uintptr
+}
 
 type pendingApproval struct {
 	req mcp.ApprovalRequest
@@ -210,6 +217,16 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
 
 	switch {
+	case path == "/destinations" && r.Method == http.MethodGet:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, destinations())
+	case path == "/destinations/activate" && r.Method == http.MethodPost:
+		var target struct{ ID string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&target); err != nil || target.ID == "" || !activateDestination(target.ID) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "Could not focus the window. Switch to it manually or choose another window."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case path == "/state" && r.Method == http.MethodGet:
 		s.handleState(w)
 	case path == "/events" && r.Method == http.MethodGet:
@@ -246,6 +263,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleIntegrationRoutes(w, r, strings.TrimPrefix(path, "/integrations/"))
 	case strings.HasPrefix(path, "/approvals/") && r.Method == http.MethodPost:
 		s.handleApprovalDecision(w, r, strings.TrimPrefix(path, "/approvals/"))
+	case (path == "/settings/vision-models" || path == "/settings/vision-test") && r.Method == http.MethodPost:
+		s.handleVisionSetup(w, r, path == "/settings/vision-test")
+	case path == "/settings/explain-intro" && r.Method == http.MethodPost:
+		show, err := s.svc.ClaimExplainIntro()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Could not save the Screen Explain preference"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"show": show})
 	case path == "/settings" && (r.Method == http.MethodPut || r.Method == http.MethodPost):
 		s.handleUpdateSettings(w, r)
 	case path == "/clipboard" && r.Method == http.MethodPost:
@@ -346,6 +372,24 @@ func (s *Server) handleTriggerCapture(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 }
 
+// Keep the session list cheap even for multi-monitor screenshots.
+func captureThumbnail(src image.Image) image.Image {
+	b := src.Bounds()
+	const width, height = 90, 64
+	if b.Empty() || b.Dx() <= width && b.Dy() <= height {
+		return src
+	}
+	// Crop to the top left like the preview's object-fit:cover, then sample at 2x.
+	scale := min(float64(b.Dx())/width, float64(b.Dy())/height)
+	thumb := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			thumb.Set(x, y, src.At(b.Min.X+int(float64(x)*scale), b.Min.Y+int(float64(y)*scale)))
+		}
+	}
+	return thumb
+}
+
 func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, rest string) {
 	parts := strings.SplitN(rest, "/", 2)
 	id := parts[0]
@@ -363,14 +407,18 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 	switch {
 	case action == "" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, rec)
-	case action == "image" && r.Method == http.MethodGet:
+	case (action == "image" || action == "thumbnail") && r.Method == http.MethodGet:
 		if rec.Image == nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no image preview available"})
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = png.Encode(w, rec.Image)
+		img := rec.Image
+		if action == "thumbnail" {
+			img = captureThumbnail(img)
+		}
+		_ = png.Encode(w, img)
 	case action == "copy" && r.Method == http.MethodPost:
 		var body struct {
 			Format string `json:"format"`
@@ -514,11 +562,80 @@ func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var next app.Config
-	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+func (s *Server) handleVisionSetup(w http.ResponseWriter, r *http.Request, test bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	var in struct{ Provider, Model, Key string }
+	bad := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg}) }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in); err != nil {
+		bad("Invalid setup request")
 		return
+	}
+	in.Key = strings.TrimSpace(in.Key)
+	if len(in.Key) > 2500 || strings.ContainsAny(in.Key, "\r\n\x00") {
+		bad("Invalid API key")
+		return
+	}
+	if in.Provider == "ollama" {
+		in.Key = ""
+	} else if in.Key == "" {
+		key, err := ai.VisionKey(in.Provider)
+		if err != nil || key == "" {
+			if test {
+				bad("Enter an API key before testing")
+			} else {
+				writeJSON(w, http.StatusOK, map[string]bool{"needs_key": true})
+			}
+			return
+		}
+		in.Key = key
+	}
+	if test {
+		if err := ai.TestVision(r.Context(), in.Provider, in.Model, in.Key); err != nil {
+			bad(err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	models, err := ai.VisionModels(r.Context(), in.Provider, in.Key)
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		app.Config
+		Key    string `json:"explain_key"`
+		Remove bool   `json:"remove_explain_key"`
+	}
+	bad := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg}) }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+		bad("Invalid settings")
+		return
+	}
+	next := input.Config
+	c := next.Explain
+	if err := c.Validate(); err != nil {
+		bad(err.Error())
+		return
+	}
+	if input.Remove && (c.Enabled || input.Key != "") {
+		bad("Turn off Screen Explain and clear the key field before removing a key.")
+		return
+	}
+	if input.Remove || input.Key != "" {
+		if err := ai.SaveVisionKey(c.Provider, input.Key, input.Remove); err != nil {
+			bad(err.Error())
+			return
+		}
+	} else if c.Enabled {
+		if _, err := ai.VisionKey(c.Provider); err != nil {
+			bad(err.Error())
+			return
+		}
 	}
 	if err := s.svc.UpdateConfig(r.Context(), next); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

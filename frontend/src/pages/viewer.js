@@ -1,3 +1,4 @@
+import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
 import { escapeHTML, icons } from "../components/ui.js";
 
@@ -13,13 +14,13 @@ export function renderViewer(container, ctx) {
         <div class="page-header">
           <div>
             <h1 class="page-title">Result Viewer</h1>
-            <p class="page-subtitle">Inspect extracted document hierarchy, Markdown, JSON, bounding boxes, and OCR confidence.</p>
+
           </div>
         </div>
         <div class="card empty-state">
           <div class="empty-icon">${icons.doc}</div>
           <p class="empty-title">No capture selected</p>
-          <p class="empty-desc">Capture a screen region to inspect its structured layout, copy Markdown/JSON, or send it to your AI assistant.</p>
+          <p class="empty-desc">Capture a region to see the image and its text here.</p>
           <button class="btn btn-primary" id="viewer-empty-capture" type="button">${icons.capture} Capture Region</button>
         </div>
       </div>
@@ -47,67 +48,58 @@ export function renderViewer(container, ctx) {
     <div class="page-enter">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Structured Result</h1>
-          <p class="page-subtitle">${doc.width || 0}×${doc.height || 0} px · ${escapeHTML(meta.ocr_engine || "windows.media.ocr")} · ${meta.total_duration_ms || 0} ms · Confidence: ${escapeHTML(confLabel)}</p>
+          <h1 class="page-title">Results</h1>
         </div>
         <div class="btn-row">
-          <button class="btn btn-primary btn-sm" id="viewer-send-ai" type="button">${icons.spark} Send to AI</button>
+          <select aria-label="Capture history" class="select history-picker" id="session-select">
+            ${history.map((h,i) => `<option value="${escapeHTML(h.id)}" ${cap.id===h.id?"selected":""}>${escapeHTML((h.plain_text || h.markdown || "").trim().split(/\r?\n/)[0].slice(0,48) || "Capture " + (history.length-i))}</option>`).join("")}
+          </select>
           <button class="btn btn-sm" id="viewer-capture-new" type="button">${icons.capture} New Capture</button>
         </div>
       </div>
 
+      <div class="route viewer-route"></div>
       <div class="viewer-layout">
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="card">
-            <div class="section-heading"><span>Original Screenshot (in memory)</span></div>
+            <div class="section-heading"><span>Original</span></div>
             <div class="preview-box">
               <img src="${escapeHTML(api.imageURL(cap.id))}" alt="Captured screen region" />
             </div>
+            <details class="fold" id="capture-details"><summary>Capture details</summary>
+            <p class="page-subtitle">${doc.width || 0}×${doc.height || 0} px · ${escapeHTML(meta.ocr_engine || "windows.media.ocr")} · ${meta.total_duration_ms || 0} ms · Confidence: ${escapeHTML(confLabel)}</p>
             <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-secondary)">
               <div><strong>Developer Mode:</strong> ${meta.developer_mode ? "Enabled" : "Off"}</div>
               <div><strong>AI Enhanced:</strong> ${meta.ai_enhanced ? escapeHTML(meta.ai_provider || "Yes") : "No (pure local OCR)"}</div>
               <div><strong>Saved on disk:</strong> No</div>
+            </div></details>
               ${(meta.warnings || []).map((w) => `<div class="badge warning">${escapeHTML(w)}</div>`).join("")}
-            </div>
           </div>
 
           <div class="card">
-            <div class="section-heading"><span>Export & Copy</span></div>
+            <div class="section-heading"><span>Copy or save</span></div>
             <div class="btn-row">
               <button class="btn btn-sm" id="act-copy-md" type="button">${icons.copy} Markdown</button>
               <button class="btn btn-sm" id="act-copy-json" type="button">${icons.copy} JSON</button>
-              <button class="btn btn-sm" id="act-copy-text" type="button">${icons.copy} Plain Text</button>
+              <button class="btn btn-sm" id="act-copy-text" type="button">${icons.copy} Plain text</button>
               <button class="btn btn-sm" id="act-save-md" type="button">${icons.save} Save .md</button>
               <button class="btn btn-sm" id="act-save-json" type="button">${icons.save} Save .json</button>
             </div>
           </div>
 
-          ${history.length > 1 ? `
-            <div class="card">
-              <div class="section-heading"><span>Session History</span></div>
-              <div class="recent-list">
-                ${history.slice(0, 6).map((h) => `
-                  <button class="recent-item" data-pick="${escapeHTML(h.id)}" type="button" style="${h.id === cap.id ? "border-color:var(--accent);background:var(--accent-soft)" : ""}">
-                    <span class="recent-title" style="max-width:220px">${escapeHTML(h.id)} · ${h.document?.width || 0}×${h.document?.height || 0}</span>
-                    <span class="badge">${h.document?.elements?.length || 0}</span>
-                  </button>
-                `).join("")}
-              </div>
-            </div>
-          ` : ""}
         </div>
 
         <div class="card">
           <div class="section-heading" style="margin-bottom:14px">
             <div class="tabs" role="tablist">
-              <button class="tab-btn ${viewTab === "visual" ? "active" : ""}" data-tab="visual" type="button">Visual Document</button>
+              <button class="tab-btn ${viewTab === "visual" ? "active" : ""}" data-tab="visual" type="button">Layout</button>
               <button class="tab-btn ${viewTab === "markdown" ? "active" : ""}" data-tab="markdown" type="button">Markdown</button>
               <button class="tab-btn ${viewTab === "json" ? "active" : ""}" data-tab="json" type="button">JSON</button>
-              <button class="tab-btn ${viewTab === "plain" ? "active" : ""}" data-tab="plain" type="button">Plain Text</button>
+              <button class="tab-btn ${viewTab === "plain" ? "active" : ""}" data-tab="plain" type="button">Plain text</button>
             </div>
-            <span class="badge info">${(doc.elements || []).length} root node(s)</span>
           </div>
-          ${contentHTML}
+          <div class="result-content">${contentHTML}</div>
+          ${viewTab === "visual" ? '<label class="inspect-label"><input type="checkbox" id="inspect-nodes"> Show bounding boxes and confidence</label>' : ""}
         </div>
       </div>
     </div>
@@ -116,11 +108,19 @@ export function renderViewer(container, ctx) {
   container.querySelectorAll("[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => actions.setViewerTab(btn.dataset.tab));
   });
-  container.querySelectorAll("[data-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.openCapture(btn.dataset.pick));
-  });
-  container.querySelector("#viewer-capture-new")?.addEventListener("click", () => actions.triggerCapture());
-  container.querySelector("#viewer-send-ai")?.addEventListener("click", () => actions.sendToAI(cap.id));
+  bindRoute(container, state, cap);
+  container.querySelector("#session-select").onchange = e => actions.openCapture(e.target.value);
+  container.querySelector("#viewer-capture-new").onclick = () => actions.triggerCapture();
+  const inspect = container.querySelector("#inspect-nodes");
+  if (inspect) {
+    inspect.checked = !!state.inspect;
+    const update = () => {
+      state.inspect = inspect.checked;
+      container.querySelector(".result-content").classList.toggle("inspect", state.inspect);
+    };
+    inspect.onchange = update;
+    update();
+  }
   container.querySelector("#act-copy-md")?.addEventListener("click", () => actions.copyCapture(cap.id, "markdown"));
   container.querySelector("#act-copy-json")?.addEventListener("click", () => actions.copyCapture(cap.id, "json"));
   container.querySelector("#act-copy-text")?.addEventListener("click", () => actions.copyCapture(cap.id, "text"));

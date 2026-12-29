@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -70,6 +72,28 @@ func TestServer_AuthStateAndMCPLifecycle(t *testing.T) {
 	}
 	if payload["ocr_status"] != "ready" {
 		t.Fatalf("expected ocr_status=ready, got %+v", payload["ocr_status"])
+	}
+
+	// Multiple desktop windows must share the first-open preference.
+	for _, want := range []bool{true, false} {
+		intro, _ := http.NewRequest(http.MethodPost, base+"/api/settings/explain-intro", nil)
+		intro.Header.Set("X-Pixel-Token", srv.Token())
+		result, err := http.DefaultClient.Do(intro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Show bool `json:"show"`
+		}
+		err = json.NewDecoder(result.Body).Decode(&body)
+		result.Body.Close()
+		if err != nil || result.StatusCode != http.StatusOK || body.Show != want {
+			t.Fatalf("intro response = %+v, want show=%v, error=%v", body, want, err)
+		}
+	}
+	saved, err := app.LoadConfig(cfgPath)
+	if err != nil || !saved.ExplainIntroSeen || saved.Explain.Enabled {
+		t.Fatalf("intro did not persist independently of consent: %v", err)
 	}
 
 	// Start and stop MCP via GUI API endpoints.
@@ -147,5 +171,17 @@ func TestServer_AuthStateAndMCPLifecycle(t *testing.T) {
 	modelsResp.Body.Close()
 	if modelsResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on /api/ocr/models, got %d", modelsResp.StatusCode)
+	}
+}
+
+func TestCaptureThumbnail(t *testing.T) {
+	src := image.NewRGBA(image.Rect(5, 6, 1925, 1086))
+	src.Set(5, 6, color.White)
+	thumb := captureThumbnail(src)
+	if thumb.Bounds() != image.Rect(0, 0, 90, 64) {
+		t.Fatal("wrong thumbnail size")
+	}
+	if r, _, _, _ := thumb.At(0, 0).RGBA(); r != 65535 {
+		t.Fatal("missing image origin")
 	}
 }

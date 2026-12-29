@@ -1,3 +1,5 @@
+import { beforeRender } from "./components/motion.js";
+import { showExplainIntro } from "./components/explain-intro.js";
 import { api, subscribeEvents } from "./services/api.js";
 import { escapeHTML, icons, openModal, showToast } from "./components/ui.js";
 import { renderDashboard } from "./pages/dashboard.js";
@@ -34,10 +36,10 @@ const state = {
 };
 
 const navItems = [
-  { id: "dashboard", label: "Dashboard", icon: icons.home },
-  { id: "viewer", label: "Result Viewer", icon: icons.doc },
-  { id: "ocr", label: "OCR Engines", icon: icons.spark },
-  { id: "integrations", label: "Integrations", icon: icons.plug },
+  { id: "dashboard", label: "Capture", icon: icons.capture },
+  { id: "viewer", label: "Results", icon: icons.doc },
+  { id: "ocr", label: "OCR engines", icon: icons.spark },
+  { id: "integrations", label: "Connections", icon: icons.plug },
   { id: "settings", label: "Settings", icon: icons.settings },
 ];
 
@@ -46,7 +48,7 @@ function renderNav() {
   nav.innerHTML = navItems.map((item) => {
     const badge = item.id === "viewer" && state.history.length ? `<span class="nav-badge">${state.history.length}</span>` : "";
     return `
-      <button class="nav-item ${state.page === item.id ? "active" : ""}" data-nav="${item.id}" type="button">
+      <button class="nav-item ${state.page === item.id ? "active" : ""}" data-nav="${item.id}" title="${item.label}" aria-label="${item.label}" ${state.page === item.id ? 'aria-current="page"' : ""} type="button">
         ${item.icon}
         <span>${item.label}</span>
         ${badge}
@@ -80,9 +82,10 @@ function renderBanner() {
 
 function renderPage() {
   document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
+  const root = document.getElementById("page-root");
+  const finish = beforeRender(root, state);
   renderNav();
   renderBanner();
-  const root = document.getElementById("page-root");
   const ctx = { state, actions };
   switch (state.page) {
     case "viewer": renderViewer(root, ctx); break;
@@ -91,6 +94,7 @@ function renderPage() {
     case "settings": renderSettings(root, ctx); break;
     default: renderDashboard(root, ctx);
   }
+  finish();
 }
 
 function showApprovalModal(req) {
@@ -126,6 +130,18 @@ const actions = {
   navigate(page) {
     state.page = page;
     renderPage();
+  },
+  selectCapture(id) {
+    state.selectedCaptureId = id;
+    renderPage();
+  },
+  showExplainSettings(enable) {
+    actions.navigate("settings");
+    const section = document.querySelector(".explain-settings");
+    if (enable) section.querySelector("[name=explain_enabled]").checked = true;
+    section.querySelector("#vision-provider").focus({ preventScroll: true });
+    section.scrollIntoView({ block: "center", behavior: "instant" });
+    section.classList.add("explain-setup");
   },
   openCapture(id) {
     state.selectedCaptureId = id;
@@ -507,6 +523,9 @@ const actions = {
 async function refreshState() {
   const s = await api.getState();
   Object.assign(state, s);
+  state.history ||= [];
+  state.ocr_engines ||= [];
+  state.mcp ||= {state:"stopped"};
   if (!state.selectedCaptureId && state.history.length > 0) {
     state.selectedCaptureId = state.history[0].id;
   }
@@ -522,8 +541,17 @@ async function init() {
     return;
   }
 
+  if (!state.config.explain_intro_seen) {
+    api.claimExplainIntro().then(({ show }) => {
+      state.config.explain_intro_seen = true;
+      if (show && !state.config.explain?.enabled) {
+        showExplainIntro(() => actions.showExplainSettings(true));
+      }
+    }).catch(err => showToast(err.message, "error"));
+  }
+
   api.getOCRRequirements("paddle_ocr").then(plan => {
-    if (!state.ocr_runtime.valid && !plan.python_compatible && !plan.detected_pythons?.some(py => py.compatible_paddle)) {
+    if (state.page === "ocr" && !state.ocr_runtime.valid && !plan.python_compatible && !plan.detected_pythons?.some(py => py.compatible_paddle)) {
       showToast("PaddleOCR needs 64-bit Python 3.10-3.12. Windows OCR is ready.");
     }
     if (!state.ocr_dependency_plan.selected_python) state.ocr_dependency_plan = plan;
@@ -542,7 +570,7 @@ async function init() {
           state.selectedCaptureId = evt.payload.id;
           state.ocr_status = "ready";
           state.page = "viewer";
-          showToast(`Extracted ${evt.payload.document?.elements?.length || 0} root node(s)`, "success");
+          showToast(evt.payload.plain_text?.trim() ? "Capture ready" : "Capture complete", "success");
           renderPage();
         }
         break;
@@ -550,8 +578,9 @@ async function init() {
         state.mcp = evt.payload;
         api.getState().then((s) => {
           state.integrations = s.integrations;
-          renderPage();
-        }).catch(() => renderPage());
+          if (["dashboard","integrations"].includes(state.page)) renderPage();
+          else renderNav();
+        }).catch(() => renderNav());
         break;
       case "activity":
         if (evt.payload) {

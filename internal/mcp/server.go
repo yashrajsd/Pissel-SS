@@ -258,6 +258,30 @@ func (m *Manager) Start(ctx context.Context) error {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	// Browsers and HTTP clients may preconnect without sending headers. These
+	// new sockets can outlive our shutdown budget. Drain active requests normally.
+	var pendingMu sync.Mutex
+	pending := make(map[net.Conn]struct{})
+	srv.ConnState = func(conn net.Conn, state http.ConnState) {
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		if state != http.StateNew {
+			delete(pending, conn)
+		} else if pending == nil {
+			conn.Close()
+		} else {
+			pending[conn] = struct{}{}
+		}
+	}
+	srv.RegisterOnShutdown(func() {
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		for conn := range pending {
+			conn.Close()
+		}
+		pending = nil
+	})
+
 	now := time.Now().UTC()
 	actualPort := ln.Addr().(*net.TCPAddr).Port
 

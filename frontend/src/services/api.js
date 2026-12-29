@@ -25,7 +25,10 @@ async function request(path, options = {}) {
 
 export const api = {
   token: sessionToken,
+  thumbnailURL: (id) => `/api/captures/${encodeURIComponent(id)}/thumbnail?token=${encodeURIComponent(sessionToken)}`,
   imageURL: (id) => `/api/captures/${encodeURIComponent(id)}/image?token=${encodeURIComponent(sessionToken)}`,
+  destinations: () => request("/destinations"),
+  activate: id => request("/destinations/activate", { method: "POST", body: { id } }),
   getState: () => request("/state"),
   triggerCapture: () => request("/capture", { method: "POST" }),
   copyCapture: (id, format) => request(`/captures/${encodeURIComponent(id)}/copy`, { method: "POST", body: { format } }),
@@ -40,6 +43,9 @@ export const api = {
   testIntegration: (id) => request(`/integrations/${encodeURIComponent(id)}/test`, { method: "POST" }),
   disconnectIntegration: (id) => request(`/integrations/${encodeURIComponent(id)}/disconnect`, { method: "POST" }),
   resolveApproval: (id, approved) => request(`/approvals/${encodeURIComponent(id)}`, { method: "POST", body: { approved } }),
+  visionModels: (body, signal) => request("/settings/vision-models", { method: "POST", body, signal }),
+  testVision: (body, signal) => request("/settings/vision-test", { method: "POST", body, signal }),
+  claimExplainIntro: () => request("/settings/explain-intro", { method: "POST" }),
   saveSettings: (cfg) => request("/settings", { method: "PUT", body: cfg }),
   getOCRState: () => request("/ocr/state"),
   getOCRDiagnostics: () => request("/ocr/diagnostics"),

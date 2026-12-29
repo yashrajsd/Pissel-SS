@@ -234,3 +234,38 @@ func TestManager_LifecycleAndTools(t *testing.T) {
 		t.Fatalf("expected stopped state after Stop")
 	}
 }
+
+// A client can preconnect and never send a request. Stopping from Connections
+// should not wait for the HTTP header deadline on an unused socket.
+func TestStopWithUnusedConnection(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	mgr := NewManager(Config{Port: port}, &stubCaptureProvider{}, nil)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Stop(context.Background())
+	mgr.mu.Lock()
+	addr := mgr.netLn.Addr().String()
+	mgr.mu.Unlock()
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// A second request returning ensures Serve passed the first Accept.
+	resp, err := http.Get("http://" + addr + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := mgr.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

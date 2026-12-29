@@ -98,7 +98,7 @@ function modelActionHTML(m, prog) {
     case "ready":
       return `<button class="btn btn-primary btn-sm" data-apply-engine="${escapeHTML(m.engine_id)}" data-apply-model="${escapeHTML(m.model_id)}" data-apply-profile="${escapeHTML(m.profile || "balanced")}" type="button">Apply</button>`;
     case "active":
-      return `<span class="badge success">${icons.check} Active</span>`;
+      return "";
     case "failed":
       return `<button class="btn btn-primary btn-sm" data-install-model-engine="${escapeHTML(m.engine_id)}" data-install-model-id="${escapeHTML(m.model_id)}" type="button">Retry</button>`;
     default:
@@ -111,7 +111,7 @@ export function updateSetupProgress(p) {
   if (!panel || !ACTIVE_PHASES.has(p.state)) return false;
   const percent = Math.max(0, Math.min(100, Math.round(p.percent || 0)));
   panel.querySelector("#setup-message").textContent = p.message || "Preparing model...";
-  panel.querySelector(".progress-fill").style.width = percent + "%";
+  panel.querySelector(".progress-fill").style.transform = `scaleX(${percent / 100})`;
   panel.querySelector("button").hidden = !p.can_cancel;
   panel.querySelector("#setup-stats").textContent = [
     percent + "%", p.bytes_total && `${formatBytes(p.bytes_done)} / ${formatBytes(p.bytes_total)}`,
@@ -169,10 +169,10 @@ export function renderOCREngines(container, ctx) {
     <div class="ocr-page ${container.querySelector(".ocr-page") ? "" : "page-enter"}">
       <div class="page-header">
         <div>
-          <h1 class="page-title">OCR Engines</h1>
-          <p class="page-subtitle">Download a model to set it up and test it automatically. Choose Apply to use it for future captures.</p>
+          <h1 class="page-title">OCR engines</h1>
+          <p class="page-subtitle">Download a model, then apply it to future captures.</p>
         </div>
-        <button class="btn btn-sm" id="ocr-refresh-btn" type="button">Refresh Status</button>
+        <button class="btn btn-sm" id="ocr-refresh-btn" type="button">Refresh</button>
       </div>
 
       ${restoreWarn ? `
@@ -186,11 +186,11 @@ export function renderOCREngines(container, ctx) {
 
       <section class="card" style="margin-bottom:18px">
         <div class="section-heading">
-          <span>PaddleOCR Models (PP-OCRv5)</span>
-          <span class="badge">Total disk used: ${formatBytes(storage.total_bytes || 0)}</span>
+          <span>PaddleOCR models</span>
+          <span class="badge">On disk &middot; ${formatBytes(storage.total_bytes || 0)}</span>
         </div>
         <div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">
-          ${paddleRT.valid ? "Runtime ready. Models run locally on this computer." : "First download includes required OCR packages in an isolated environment and may take several minutes. Requires 64-bit Python 3.10-3.12."}
+          ${paddleRT.valid ? "" : "First setup takes a few minutes and needs 64-bit Python 3.10-3.12."}
           ${!paddleRT.valid && dependencyPlan.python_detected !== undefined && !dependencyPlan.detected_pythons?.some(x => x.compatible_paddle) ? '<p class="badge warning">Install a compatible Python once to enable PaddleOCR.</p>' : ""}
         </div>
         ${paddleBusy ? `<div class="setup-progress" role="status">
@@ -208,7 +208,7 @@ export function renderOCREngines(container, ctx) {
                 </div>
                 <span class="badge ${modelBadgeClass(m.status)}">${escapeHTML(modelStatusLabel(m.status))}</span>
               </div>
-              <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px">${escapeHTML(m.description)}</p>
+              <details class="fold" id="model-${escapeHTML(m.model_id)}"><summary>Model details</summary><p>${escapeHTML(m.description)}</p></details>
               ${m.last_error && m.status === "failed" && !paddleBusy ? `<p class="model-error">${escapeHTML(m.last_error)}</p>` : ""}
               <div class="btn-row">
                 ${paddleBusy ? "" : modelActionHTML(m, paddleProg)}
@@ -224,6 +224,7 @@ export function renderOCREngines(container, ctx) {
         </div>
       </section>
 
+      <details class="fold" id="ocr-hardware"><summary>Hardware, GPU and language</summary>
       <section class="card" style="margin-bottom:18px">
         <div class="section-heading"><span>Hardware & Active Defaults</span><span class="badge info">Active: ${escapeHTML(activeID)}${activeModelID ? ` · ${escapeHTML(activeModelID)}` : ""}</span></div>
         <div class="grid-3" style="margin-bottom:12px">
@@ -260,6 +261,7 @@ export function renderOCREngines(container, ctx) {
           <span style="font-size:12px;color:var(--text-secondary)">${!hw.gpu_compatible ? "No compatible DirectX 12 adapter detected." : paddleEngine?.gpu_installed ? "CPU fallback is automatic." : "Prefer GPU installs DirectML and a local converter (about 140 MB). First setup may take several minutes."}</span>
         </div>` : ""}
       </section>
+      </details>
 
       <section class="grid-2" style="margin-bottom:18px">
         <div class="card engine-card ${activeID === "windows_ocr" ? "active" : ""}">
@@ -267,21 +269,17 @@ export function renderOCREngines(container, ctx) {
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <h3 class="integration-name">Windows OCR</h3>
-                <span class="badge info">Native – No installation required</span>
-                ${activeID === "windows_ocr" ? `<span class="badge success">${restoreWarn ? "Temporary" : "Active Default"}</span>` : ""}
               </div>
-              <p class="integration-desc">Native offline Windows.Media.Ocr engine. Zero downloads, instant startup, always available even if optional engines fail.</p>
+              <p class="integration-desc">Built into Windows. Works offline.</p>
             </div>
             <span class="badge ${winEngine?.runtime_ready ? "success" : "warning"}">${winEngine?.runtime_ready ? "Ready" : "Unavailable"}</span>
           </div>
-          <div class="status-pills">
-            ${checkPill(Boolean(winEngine?.runtime_ready), "Runtime: Native", "Unavailable")}
-            <span class="badge">0 MB disk</span>
-            <span class="badge">~20–60 MB RAM</span>
-          </div>
+          <details class="fold" id="windows-runtime"><summary>Engine details</summary>
+            <p>Native Windows OCR &middot; No download &middot; 20&ndash;60 MB RAM</p>
+          </details>
           <div class="btn-row">
             ${activeID === "windows_ocr"
-              ? `<span class="badge success">${icons.check} Active</span>`
+              ? `<span class="badge success">${icons.check} ${restoreWarn ? "Temporary" : "Active"}</span>`
               : `<button class="btn btn-primary btn-sm" data-select-engine="windows_ocr" type="button">Apply</button>`}
             <button class="btn btn-sm" data-test-engine="windows_ocr" type="button" ${winEngine?.can_test ? "" : "disabled"}>Test Engine</button>
           </div>
@@ -295,7 +293,7 @@ export function renderOCREngines(container, ctx) {
                 <h3 class="integration-name">PaddleOCR Engine</h3>
                 ${activeID === "paddle_ocr" ? `<span class="badge success">Active Default</span>` : `<span class="badge">Isolated Runtime</span>`}
               </div>
-              <p class="integration-desc">Setup automatically finds compatible Python and reuses installed packages when possible.</p>
+              <p class="integration-desc">Setup reuses compatible Python packages.</p>
             </div>
             <span class="badge">${paddleRT.valid ? "Ready" : "Automatic setup"}</span>
           </div>
@@ -343,6 +341,7 @@ export function renderOCREngines(container, ctx) {
         </div>
       </section>
 
+      <details class="fold" id="ocr-languages"><summary>Tesseract and language packs</summary>
       <section class="card" style="margin-bottom:18px">
         <div class="section-heading">
           <span>Tesseract OCR</span>
@@ -366,7 +365,9 @@ export function renderOCREngines(container, ctx) {
           <button class="btn btn-sm" id="tess-install-lang" type="button">Download Pack</button>
         </div>
       </section>
+      </details>
 
+      <details class="fold" id="ocr-experimental"><summary>Experimental engines</summary>
       <section class="grid-2" style="margin-bottom:18px">
         ${[
           ["EasyOCR", easyEngine, "Uses existing Python; CPU PyTorch dependencies can be very large."],
@@ -398,7 +399,9 @@ export function renderOCREngines(container, ctx) {
           </div>
         `}).join("")}
       </section>
+      </details>
 
+      <details class="fold" id="ocr-compare"><summary>Compare models</summary>
       <section class="card" style="margin-bottom:18px">
         <div class="section-heading">
           <span>Benchmark & Compare Engines / Models</span>
@@ -420,7 +423,9 @@ export function renderOCREngines(container, ctx) {
           ${comp ? renderComparison(comp, lastCap.id) : `<p class="empty-desc" style="margin:0">Targets execute sequentially to avoid loading multiple heavyweight models in RAM simultaneously.</p>`}
         `}
       </section>
+      </details>
 
+      <details class="fold" id="ocr-diagnostics"><summary>Diagnostics and runtime</summary>
       <section class="card">
         <div class="section-heading">
           <span>Diagnostics & Runtime Environment</span>
@@ -459,6 +464,7 @@ export function renderOCREngines(container, ctx) {
           </div>
         `}
       </section>
+      </details>
     </div>
   `;
 

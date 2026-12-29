@@ -72,7 +72,10 @@ const (
 	tpmRightBtn = 0x0002
 	tpmRetCmd   = 0x0100
 
-	trayHotkeyID = 101
+	trayHotkeyID    = 101
+	explainHotkeyID = 102
+	wmExplainConfig = 0x8000 + 43
+	menuExplain     = 1011
 
 	menuOpenUI       = 1000
 	menuCapture      = 1001
@@ -145,14 +148,16 @@ type iconInfo struct {
 // TrayApp runs the native Windows system tray icon, global shortcut listener,
 // balloon notifications, and dispatches capture/export actions off the UI thread.
 type TrayApp struct {
-	service *Service
-	mu      sync.Mutex
-	hwnd    uintptr
-	hIcon   uintptr
-	openUI  func()
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	service           *Service
+	explainMu         sync.Mutex
+	explainRegistered bool
+	mu                sync.Mutex
+	hwnd              uintptr
+	hIcon             uintptr
+	openUI            func()
+	ctx               context.Context
+	cancel            context.CancelFunc
+	wg                sync.WaitGroup
 }
 
 // SetOpenUIFunc registers a callback that opens the main light-themed desktop window.
@@ -267,7 +272,26 @@ func (t *TrayApp) Run(ctx context.Context) error {
 		t.Notify("Pixel to Structure", "Running in background. Press "+hk.Raw+" to capture a region.")
 	}
 
+	events, unsubscribe := t.service.Subscribe()
+	defer unsubscribe()
+	t.syncExplainShortcut(hwnd)
+	defer procUnregisterHotKey.Call(hwnd, explainHotkeyID)
 	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				if event.Type == "config_updated" {
+					procPostMessageW.Call(hwnd, wmExplainConfig, 0, 0)
+				}
+			}
+		}
+	}()
 	defer close(done)
 	go func() {
 		select {
@@ -358,6 +382,7 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 	if t.openUI != nil {
 		appendMenuItem(menu, mfString, menuOpenUI, "Open Pixel → Structure")
 	}
+	appendMenuItem(menu, mfString, menuExplain, "Explain selection (Ctrl+Shift+Q)")
 	appendMenuItem(menu, mfString, menuCapture, "Capture Region ("+cfg.Hotkey+")")
 	appendMenuItem(menu, mfString, menuShowResult, "Show Last Result (Quick)")
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
@@ -418,6 +443,8 @@ func (t *TrayApp) handleCommand(cmd int) {
 		if fn != nil {
 			go fn()
 		}
+	case menuExplain:
+		t.startExplainAsync()
 	case menuCapture:
 		t.startCaptureAsync()
 	case menuShowResult:
@@ -486,7 +513,14 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 
 	switch msg {
+	case wmExplainConfig:
+		t.syncExplainShortcut(hwnd)
+		return 0
 	case wmHotkey:
+		if wParam == explainHotkeyID {
+			t.startExplainAsync()
+			return 0
+		}
 		if wParam == trayHotkeyID {
 			t.startCaptureAsync()
 		}
