@@ -36,6 +36,27 @@ type AIConfig struct {
 	DetectLanguages bool   `json:"detect_languages"`
 }
 
+// MCPConfig configures the embedded localhost MCP server.
+type MCPConfig struct {
+	Enabled   bool `json:"enabled"`
+	Port      int  `json:"port"`
+	AutoStart bool `json:"auto_start"`
+}
+
+// OCRConfig configures the pluggable OCR engine selection and runtime profile.
+type OCRConfig struct {
+	Engine       string `json:"engine"`                  // "windows_ocr", "paddle_ocr", "tesseract", "easy_ocr", "doctr"
+	ModelID      string `json:"model_id,omitempty"`      // e.g. "ppocr-v5-mobile", "ppocr-v5-server"
+	ModelDir     string `json:"model_dir,omitempty"`     // persisted extracted model directory
+	ModelVersion string `json:"model_version,omitempty"` // persisted model version string
+	RuntimePath  string `json:"runtime_path,omitempty"`  // persisted isolated runtime executable path
+	PythonPath   string `json:"python_path,omitempty"`   // existing Python selected for optional OCR dependencies
+	Profile      string `json:"profile"`                 // "lightweight", "balanced", "accuracy"
+	Execution    string `json:"execution"`               // "auto", "cpu", "gpu"
+	Language     string `json:"language"`                // empty = engine default
+	ModelsDir    string `json:"models_dir,omitempty"`
+}
+
 // Config holds user-configurable settings for Pixel to Structure.
 type Config struct {
 	Hotkey           string                     `json:"hotkey"`
@@ -43,9 +64,14 @@ type Config struct {
 	AutoCopy         bool                       `json:"auto_copy"`
 	ShowResultWindow bool                       `json:"show_result_window"`
 	DeveloperMode    bool                       `json:"developer_mode"`
-	OCRLanguage      string                     `json:"ocr_language"` // empty = system default
+	OCRLanguage      string                     `json:"ocr_language"` // legacy alias kept in sync
+	OCR              OCRConfig                  `json:"ocr"`
 	Preprocess       document.PreprocessOptions `json:"preprocess"`
 	AI               AIConfig                   `json:"ai"`
+	MCP              MCPConfig                  `json:"mcp"`
+	Theme            string                     `json:"theme"` // "light" default
+	AutoStartWindows bool                       `json:"auto_start_windows"`
+	ReducedMotion    bool                       `json:"reduced_motion"`
 	LogLevel         string                     `json:"log_level"`
 	NotifyOnCopy     bool                       `json:"notify_on_copy"`
 	SaveScreenshots  bool                       `json:"save_screenshots"` // always false by default
@@ -60,7 +86,14 @@ func DefaultConfig() Config {
 		ShowResultWindow: false,
 		DeveloperMode:    false,
 		OCRLanguage:      "",
-		Preprocess:       document.DefaultPreprocessOptions(),
+		OCR: OCRConfig{
+			Engine:    "paddle_ocr",
+			ModelID:   "ppocr-v5-server",
+			Profile:   "accuracy",
+			Execution: "auto",
+			Language:  "",
+		},
+		Preprocess: document.DefaultPreprocessOptions(),
 		AI: AIConfig{
 			Enabled:         false,
 			Provider:        "none",
@@ -69,6 +102,12 @@ func DefaultConfig() Config {
 			ImproveTables:   true,
 			DetectLanguages: true,
 		},
+		MCP: MCPConfig{
+			Enabled:   false,
+			Port:      43817,
+			AutoStart: false,
+		},
+		Theme:           "light",
 		LogLevel:        "info",
 		NotifyOnCopy:    true,
 		SaveScreenshots: false,
@@ -97,6 +136,8 @@ func LoadConfig(path string) (Config, error) {
 		}
 		return cfg, fmt.Errorf("read config %q: %w", path, err)
 	}
+	// A saved engine must not inherit the default Paddle model.
+	cfg.OCR = OCRConfig{}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("parse config %q: %w", path, err)
 	}
@@ -139,6 +180,35 @@ func (c *Config) Normalize() {
 	default:
 		c.DefaultFormat = FormatMarkdown
 	}
+	if c.OCR.Engine == "" {
+		c.OCR.Engine = "paddle_ocr"
+	}
+	if c.OCR.Engine == "paddle_ocr" {
+		if c.OCR.ModelID == "" {
+			if c.OCR.Profile == "lightweight" || c.OCR.Profile == "balanced" {
+				c.OCR.ModelID = "ppocr-v5-mobile"
+			} else {
+				c.OCR.ModelID = "ppocr-v5-server"
+			}
+		}
+		switch c.OCR.ModelID {
+		case "ppocr-v5-server":
+			c.OCR.Profile = "accuracy"
+		case "ppocr-v5-mobile":
+			c.OCR.Profile = "lightweight"
+		}
+	}
+	if c.OCR.Profile == "" {
+		c.OCR.Profile = "balanced"
+	}
+	if c.OCR.Execution == "" {
+		c.OCR.Execution = "auto"
+	}
+	if c.OCR.Language == "" && c.OCRLanguage != "" {
+		c.OCR.Language = c.OCRLanguage
+	} else if c.OCRLanguage == "" && c.OCR.Language != "" {
+		c.OCRLanguage = c.OCR.Language
+	}
 	if c.Preprocess.UpscaleFactor < 1.0 {
 		c.Preprocess.UpscaleFactor = 1.0
 	}
@@ -150,6 +220,12 @@ func (c *Config) Normalize() {
 	}
 	if c.AI.TimeoutSeconds <= 0 {
 		c.AI.TimeoutSeconds = 30
+	}
+	if c.MCP.Port <= 0 || c.MCP.Port > 65535 {
+		c.MCP.Port = 43817
+	}
+	if strings.TrimSpace(c.Theme) == "" {
+		c.Theme = "light"
 	}
 	if strings.TrimSpace(c.LogLevel) == "" {
 		c.LogLevel = "info"

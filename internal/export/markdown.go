@@ -41,6 +41,18 @@ func (m *MarkdownExporter) Export(doc *models.Document) ([]byte, error) {
 
 func renderElementMarkdown(el *models.Element) string {
 	switch el.Type {
+	case models.ElementSection:
+		var parts []string
+		for _, ch := range el.Children {
+			if ch == nil {
+				continue
+			}
+			if r := renderElementMarkdown(ch); r != "" {
+				parts = append(parts, r)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+
 	case models.ElementHeading:
 		level := el.GetMetaInt("level")
 		if level < 1 {
@@ -102,26 +114,42 @@ func renderElementMarkdown(el *models.Element) string {
 }
 
 func renderListMarkdown(el *models.Element) string {
+	return renderListMarkdownIndented(el, 0)
+}
+
+func renderListMarkdownIndented(el *models.Element, depth int) string {
 	ordered := false
 	if v, ok := el.Metadata["ordered"].(bool); ok {
 		ordered = v
 	}
-	if len(el.Children) > 0 {
-		lines := make([]string, 0, len(el.Children))
-		for i, ch := range el.Children {
-			if ch == nil {
-				continue
-			}
-			text := strings.TrimSpace(ch.Text)
-			if ordered {
-				lines = append(lines, fmt.Sprintf("%d. %s", i+1, text))
-			} else {
-				lines = append(lines, "- "+text)
+	if len(el.Children) == 0 {
+		return strings.TrimSpace(el.Text)
+	}
+	indent := strings.Repeat("  ", depth)
+	var lines []string
+	itemNum := 0
+	for _, ch := range el.Children {
+		if ch == nil {
+			continue
+		}
+		if ch.Type == models.ElementList {
+			lines = append(lines, renderListMarkdownIndented(ch, depth+1))
+			continue
+		}
+		itemNum++
+		text := strings.TrimSpace(ch.Text)
+		if ordered {
+			lines = append(lines, fmt.Sprintf("%s%d. %s", indent, itemNum, text))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s- %s", indent, text))
+		}
+		for _, sub := range ch.Children {
+			if sub != nil && sub.Type == models.ElementList {
+				lines = append(lines, renderListMarkdownIndented(sub, depth+1))
 			}
 		}
-		return strings.Join(lines, "\n")
 	}
-	return strings.TrimSpace(el.Text)
+	return strings.Join(lines, "\n")
 }
 
 func renderTableMarkdown(t *models.TableData) string {

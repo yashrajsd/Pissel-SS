@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/yashrajsd/pissel/pkg/models"
 )
 
 var (
@@ -344,22 +346,28 @@ func (s *resultWindowState) refreshContent() {
 		text = s.record.JSON
 	case btnTabElements:
 		var sb strings.Builder
-		for i, el := range doc.Elements {
-			fmt.Fprintf(&sb, "[%d] %-10s bbox=(%d,%d %dx%d)", i+1, el.Type, el.BBox.X, el.BBox.Y, el.BBox.Width, el.BBox.Height)
+		idx := 0
+		models.WalkElements(doc.Elements, func(el *models.Element, depth int) {
+			idx++
+			pad := strings.Repeat("  ", depth)
+			fmt.Fprintf(&sb, "%s[%d] %-10s bbox=(%d,%d %dx%d)", pad, idx, el.Type, el.BBox.X, el.BBox.Y, el.BBox.Width, el.BBox.Height)
 			if lang := el.GetMetaString("language"); lang != "" {
 				fmt.Fprintf(&sb, " lang=%s", lang)
 			}
 			if el.Table != nil {
 				fmt.Fprintf(&sb, " table=%dx%d", el.Table.NumRows, el.Table.NumCols)
 			}
-			sb.WriteString("\r\n    ")
+			if el.Confidence > 0 {
+				fmt.Fprintf(&sb, " conf=%.2f", el.Confidence)
+			}
+			sb.WriteString("\r\n" + pad + "    ")
 			preview := strings.ReplaceAll(el.Text, "\n", " / ")
 			if len(preview) > 120 {
 				preview = preview[:120] + "..."
 			}
 			sb.WriteString(preview + "\r\n")
-		}
-		if len(doc.Elements) == 0 {
+		})
+		if idx == 0 {
 			sb.WriteString("(no elements detected)")
 		}
 		text = sb.String()

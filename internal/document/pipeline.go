@@ -117,12 +117,15 @@ func computeAverageConfidence(doc *models.Document, raw *models.OCRResult) float
 	}
 	var sum float64
 	var count int
-	for _, el := range doc.Elements {
+	models.WalkElements(doc.Elements, func(el *models.Element, _ int) {
+		if el.Type == models.ElementSection {
+			return
+		}
 		if el.Confidence > 0 {
 			sum += el.Confidence
 			count++
 		}
-	}
+	})
 	if count == 0 {
 		return 0
 	}

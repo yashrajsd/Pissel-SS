@@ -1,124 +1,80 @@
-# Pixel to Structure
+# Pixel → Structure
 
-Lightweight, offline-first Windows desktop utility that turns any selected screen region into structured **Markdown** or **JSON** — completely in memory, with zero temporary screenshot files and zero external Go dependencies.
+A lightweight, offline-first Windows desktop application that transforms any screen region into structured **Markdown** or **JSON** — and bridges that visual context directly to your AI coding assistants via a built-in localhost **MCP server**.
 
-## Features
+Zero external Go dependencies. Zero CGO. Zero temp screenshot files by default.
 
-- **System tray background app** with global shortcut (`Ctrl+Shift+X` by default).
-- **Per-monitor DPI-aware selection overlay** supporting multi-monitor setups and negative virtual-screen coordinates.
-- **Offline `Windows.Media.Ocr` engine** invoked directly in-process via pure-Go `combase.dll` WinRT COM calls (no CGO, no C++ compiler, no subprocesses).
-- **Geometric layout engine** with reading order detection, two-column handling, headings, paragraphs, lists, code indentation, and borderless table reconstruction.
-- **Developer mode** recognizing code blocks, terminal output, errors, stack traces, file paths, URLs, and language hints (`go`, `python`, `javascript`, `typescript`, `java`, `cpp`, `rust`, `bash`, `powershell`).
-- **Deterministic Markdown & JSON exporters** sharing the same hierarchical document schema (`raw_ocr` preserved separately from classified/enhanced output).
-- **Optional AI enhancement** (local LLM like Ollama/LM Studio or OpenAI-compatible API). External APIs are never called without explicit user consent and never receive screenshot pixels.
-- **Native Win32 result preview window** with original screenshot preview, Markdown/JSON/Elements/AI Enhanced tabs, copy & save buttons, and developer/AI toggles.
+## Key Features
 
-## Architecture
+- **Modern Light-Themed Desktop UI**: Warm off-white workspace inspired by Linear, Raycast, and modern Windows 11 apps, featuring subtle micro-interactions, skeleton loading, toast notifications, and full OS reduced-motion accessibility support.
+- **System Tray + Global Shortcut**: Runs quietly in the background (`Ctrl+Shift+X` by default).
+- **Per-Monitor DPI-Aware Capture Overlay**: Multi-monitor support including negative virtual-screen coordinates (`Esc`/right-click to cancel, release/`Enter` to confirm).
+- **Offline `Windows.Media.Ocr` Engine**: Pure-Go `combase.dll` WinRT bridge running in memory with optional preprocessing (auto-upscale, grayscale, contrast, 3×3 median denoise).
+- **Layout Intelligence & Section Tree**: Word-to-line baseline grouping (mixed font sizes), multi-column reading order (2/3+ columns), paragraph boundary detection, borderless table reconstruction, nested lists, and nested `ElementSection` hierarchy.
+- **Developer Mode**: Recognizes code blocks, terminal output, errors, stack traces, URLs, Windows/POSIX file paths, and 9 language hints (`go`, `python`, `javascript`, `typescript`, `java`, `cpp`, `rust`, `bash`, `powershell`).
+- **Structured Result Viewer**: Inspect original screenshot preview alongside **Visual Document**, **Markdown**, **JSON**, and **Plain Text** views with bounding boxes, confidence, copy/save actions, and **Send to AI**.
+- **Built-in Localhost MCP Server**: Managed directly from the **Integrations** page (`Enable AI Integration` toggle, Start/Stop/Restart controls, live status, 6 scoped tools, explicit user approval modal before any AI-initiated capture).
+- **Safe IDE Integration Setup**: Detects **VS Code / GitHub Copilot**, **Claude Code**, and **Cursor**; previews exact JSON merge diffs before writing; never overwrites unrelated configs; honestly separates `Installed`, `Configured`, `Connected`, and `Verified` states.
+- **Optional AI Post-Processing**: Supports local LLMs (Ollama / LM Studio) or OpenAI-compatible APIs. Off by default; external endpoints require explicit consent; screenshot pixels are never uploaded.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full pipeline diagram, package layout, and interface contracts.
+## Documentation
 
-## Requirements
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system architecture, invariants, and package layout.
+- [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) — MCP server tools, VS Code/Claude Code/Cursor setup, stdio bridge, and security model.
+- [DEVELOPMENT.md](DEVELOPMENT.md) — milestone status, verification notes, and known limitations.
 
-- Windows 10 or Windows 11 (x64) with at least one Windows OCR language pack installed (e.g. `en-US`).
-- Go 1.22+ (built with Go 1.27.4, `CGO_ENABLED=0`, zero external modules).
-- No C++ compiler or Windows SDK required.
+## Build (Windows 10/11 x64)
 
-## Build
+Requirements: Go 1.22+ (verified on Go 1.27.4) and Windows 10/11 with an OCR language pack (e.g. `en-US`). No C++ compiler or Node build step is required.
 
 ```powershell
 .\scripts\build.ps1
 ```
 
-Or build manually:
+Manual build:
 
 ```powershell
-go build -ldflags "-H=windowsgui" -o bin\pixel.exe ./cmd/pixel
-go build -o bin\pixel-cli.exe ./cmd/pixel
+go build -trimpath -ldflags "-s -w -H=windowsgui" -o bin\pixel.exe ./cmd/pixel
+go build -trimpath -ldflags "-s -w" -o bin\pixel-cli.exe ./cmd/pixel
 ```
 
 ## Usage
 
-### Tray Mode (default)
+### Desktop Mode (default)
 
 Launch `bin\pixel.exe`:
+- Opens the light-themed desktop dashboard and starts the Windows system tray icon.
+- Press `Ctrl+Shift+X` or click **Capture Region** to select any screen area.
+- Open **Integrations** to enable the local MCP server and connect VS Code, Claude Code, or Cursor without terminal commands.
 
-1. Press `Ctrl+Shift+X` (or click the tray icon).
-2. Drag to select any region across any monitor (`Esc` or right-click cancels; mouse release or `Enter` confirms).
-3. Offline OCR + layout analysis + classification run in memory.
-4. Markdown (or JSON, if configured) is copied to the clipboard and a confirmation notification appears.
-5. Right-click the tray icon to open the **Last Result** window, switch default format, or toggle **Developer Mode** / **AI Enhancement**.
+### CLI & Bridge Flags
 
-### Headless CLI Mode
-
-```powershell
-.\bin\pixel-cli.exe -input tests\fixtures\table.png -format markdown
-.\bin\pixel-cli.exe -input tests\fixtures\code_go.png -dev -format json -out out.json
-```
-
-Flags:
-- `-config <path>`: path to `config.json` (defaults to `%APPDATA%\PixelToStructure\config.json`).
-- `-input <file>`: process an image file headlessly instead of launching the tray.
-- `-out <file>`: write output to a file instead of stdout.
+- `-tray`: start minimized in the system tray without opening the main window.
+- `-input <file>`: process an image file headlessly instead of launching the desktop app.
+- `-out <file>`: write output to a file when using `-input`.
 - `-format markdown|json`: override default export format.
 - `-dev`: enable developer mode.
 - `-hotkey "Ctrl+Shift+X"`: override global shortcut.
-- `-result-window`: open the preview window after each capture.
 - `-copy`: copy CLI output to clipboard.
+- `-mcp-stdio`: run the stdio-to-localhost MCP bridge adapter for stdio-only clients.
+- `-mcp-endpoint <url>`: override target endpoint for `-mcp-stdio`.
+- `-config <path>`: path to `config.json` (defaults to `%APPDATA%\PixelToStructure\config.json`).
 - `-version`: print version and exit.
-
-## Configuration
-
-Saved at `%APPDATA%\PixelToStructure\config.json`:
-
-```json
-{
-  "hotkey": "Ctrl+Shift+X",
-  "default_format": "markdown",
-  "auto_copy": true,
-  "show_result_window": false,
-  "developer_mode": false,
-  "ocr_language": "",
-  "ai": {
-    "enabled": false,
-    "provider": "none",
-    "endpoint": "",
-    "model": "",
-    "api_key_env": "",
-    "allow_external": false,
-    "timeout_seconds": 30,
-    "fix_ocr_errors": true,
-    "improve_tables": true,
-    "detect_languages": true
-  },
-  "log_level": "info",
-  "notify_on_copy": true,
-  "save_screenshots": false
-}
-```
 
 ## Testing
 
 ```powershell
 .\scripts\generate_fixtures.ps1
-go test -v -bench=. ./...
+go vet ./...
+go test -v ./...
 ```
 
-### Native UI Verification Procedure (Windows)
+## Privacy & Security
 
-Automated tests exercise live `Windows.Media.Ocr` on generated PNG fixtures. To manually verify interactive desktop hooks:
-1. Run `bin\pixel.exe` and confirm the blue grid tray icon appears with startup notification.
-2. Press `Ctrl+Shift+X`, verify the dimmed fullscreen overlay covers all monitors (including monitors left/above primary with negative coordinates).
-3. Press `Esc` and confirm capture cancels cleanly with no temp files created.
-4. Press `Ctrl+Shift+X`, drag a region containing a table or code, release mouse, paste (`Ctrl+V`) into an editor, and confirm structured Markdown matches the selected region.
-5. Double-click the tray icon to inspect the Result Preview window (screenshot preview, Markdown, JSON, Elements, Copy/Save buttons, Dev Mode toggle).
-6. Right-click the tray icon -> **Exit** and verify the icon disappears and `Ctrl+Shift+X` is unregistered.
+- Screenshots are processed **in memory** and are never written to disk unless you click Save or pass `-out`.
+- The embedded desktop UI server requires a per-session random authentication token and rejects non-localhost origins.
+- The embedded MCP server binds strictly to `127.0.0.1`, exposes no shell or arbitrary filesystem tools, and requires explicit GUI approval before fulfilling any AI-initiated screenshot capture.
 
 ## Installer
 
 Compile [installer/pixel-to-structure.iss](installer/pixel-to-structure.iss) with Inno Setup 6 (`iscc installer\pixel-to-structure.iss`) after running `.\scripts\build.ps1`.
-
-## Limitations
-
-- `Windows.Media.Ocr` does not report numeric per-word confidence scores; the app reports `0` / `N/A` rather than fabricating confidence numbers.
-- Screenshot code recovery is best-effort; small or low-contrast fonts may introduce OCR character errors (use preprocessing or optional local AI review to compare).
-- Global hotkey registration may fail if another running application already owns the same shortcut.

@@ -135,6 +135,7 @@ func UnionBoxes(boxes []BoundingBox) BoundingBox {
 type ElementType string
 
 const (
+	ElementSection   ElementType = "section"
 	ElementHeading   ElementType = "heading"
 	ElementParagraph ElementType = "paragraph"
 	ElementCode      ElementType = "code"
@@ -225,15 +226,19 @@ type OCRLine struct {
 
 // OCRResult holds immutable raw OCR output before layout analysis or enhancement.
 type OCRResult struct {
-	Engine      string    `json:"engine"`
-	Language    string    `json:"language,omitempty"`
-	ImageWidth  int       `json:"image_width"`
-	ImageHeight int       `json:"image_height"`
-	FullText    string    `json:"full_text"`
-	Lines       []OCRLine `json:"lines"`
-	TextAngle   float64   `json:"text_angle,omitempty"`
-	Confidence  float64   `json:"confidence"`
-	DurationMs  int64     `json:"duration_ms"`
+	Engine             string      `json:"engine"`
+	EngineVersion      string      `json:"engine_version,omitempty"`
+	Language           string      `json:"language,omitempty"`
+	ExecutionProvider  string      `json:"execution_provider,omitempty"` // "cpu", "gpu", "native"
+	ImageWidth         int         `json:"image_width"`
+	ImageHeight        int         `json:"image_height"`
+	FullText           string      `json:"full_text"`
+	BBox               BoundingBox `json:"bbox,omitempty"`
+	Lines              []OCRLine   `json:"lines"`
+	TextAngle          float64     `json:"text_angle,omitempty"`
+	Confidence         float64     `json:"confidence"`
+	ConfidenceReported bool        `json:"confidence_reported"`
+	DurationMs         int64       `json:"duration_ms"`
 }
 
 // SourceInfo records where a document originated without storing image bytes.
@@ -282,6 +287,33 @@ type Document struct {
 	Metadata      ProcessingMetadata `json:"metadata"`
 	Source        *SourceInfo        `json:"source,omitempty"`
 	Enhanced      *EnhancedDocument  `json:"enhanced,omitempty"`
+}
+
+// WalkElements traverses a hierarchical element slice in depth-first pre-order,
+// invoking fn with each non-nil element and its nesting depth (0 for top-level).
+func WalkElements(elements []*Element, fn func(el *Element, depth int)) {
+	var walk func([]*Element, int)
+	walk = func(list []*Element, depth int) {
+		for _, el := range list {
+			if el == nil {
+				continue
+			}
+			fn(el, depth)
+			if len(el.Children) > 0 {
+				walk(el.Children, depth+1)
+			}
+		}
+	}
+	walk(elements, 0)
+}
+
+// FlattenElements returns all non-nil elements in depth-first pre-order.
+func FlattenElements(elements []*Element) []*Element {
+	var out []*Element
+	WalkElements(elements, func(el *Element, _ int) {
+		out = append(out, el)
+	})
+	return out
 }
 
 // CurrentSchemaVersion identifies the current JSON schema version.

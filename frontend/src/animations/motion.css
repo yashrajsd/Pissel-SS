@@ -1,0 +1,67 @@
+/* Subtle, performant micro-interactions respecting Windows reduced-motion preferences */
+
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalCardIn {
+  from { opacity: 0; transform: scale(0.97) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes statusPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  50% { box-shadow: 0 0 0 5px rgba(16, 185, 129, 0); }
+}
+
+@keyframes activeBarSlide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@keyframes skeletonShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.page-enter { animation: pageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nav-item { transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease; }
+.btn { transition: background 120ms ease, border-color 120ms ease, transform 80ms ease, box-shadow 120ms ease; }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.mcp-pill, .recent-item, .card { transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease; }
+.switch-track, .switch-track::before { transition: all 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+.status-dot.running { animation: statusPulse 2.2s ease-in-out infinite; }
+.capture-banner-bar { animation: activeBarSlide 1.3s ease-in-out infinite; }
+.skeleton { animation: skeletonShimmer 1.4s ease-in-out infinite; }
+.modal-root { animation: modalBackdropIn 160ms ease both; }
+.modal { animation: modalCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.toast { animation: toastIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* Accessibility: respect OS reduced-motion preference and in-app setting */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

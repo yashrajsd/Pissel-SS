@@ -16,6 +16,9 @@ var (
 	reOrderedPrefix  = regexp.MustCompile(`^(?:\d+|[a-zA-Z])[.)]\s+`)
 	reCodeLikeLine   = regexp.MustCompile(`(?i)^(?:\s*(?:func|package|import|def|class|return|const|let|var|public|private|fn|pub|struct|enum|if|else|for|while|switch|case|try|catch|except|fmt\.|console\.|std::|#include)\b|.*[{};]\s*$|.*\b=>\b.*|^\s*(?://|/\*|\*/|#\S))`)
 	reTerminalPrompt = regexp.MustCompile(`^(?:\$\s+\S|>\s+\S|PS\s+[A-Za-z]:\\|C:\\[^>]*>|user@[\w.-]+[:~]|root@[\w.-]+[:~])`)
+	reWarningLine    = regexp.MustCompile(`(?i)^(?:\[?\s*(?:warning|warn|error|err|fatal|critical|caution|alert|panic|exception|traceback)\s*\]?[:!]|\b(?:warning|error|fatal|panic|caution)\s*:)`)
+	reLinkLine       = regexp.MustCompile(`^https?://\S+$`)
+	reHasAlphaNum    = regexp.MustCompile(`[\p{L}\p{N}]`)
 )
 
 // GeometricAnalyzer implements deterministic layout analysis, column detection,
@@ -46,7 +49,7 @@ func (a *GeometricAnalyzer) Process(ctx context.Context, raw *models.OCRResult) 
 		return doc, nil
 	}
 
-	medianH := estimateMedianLineHeight(raw.Lines)
+	medianH := estimateBodyLineHeight(raw.Lines)
 	if medianH <= 0 {
 		medianH = 16
 	}
@@ -77,9 +80,9 @@ func (a *GeometricAnalyzer) Process(ctx context.Context, raw *models.OCRResult) 
 	}
 
 	regions := splitColumnsPartitions(segments, doc.Width, medianH)
-	var currentSection string
+	var flat []*models.Element
 
-	for _, reg := range regions {
+	for regIdx, reg := range regions {
 		for colIdx, colSegs := range reg.Columns {
 			if len(colSegs) == 0 {
 				continue
@@ -87,105 +90,22 @@ func (a *GeometricAnalyzer) Process(ctx context.Context, raw *models.OCRResult) 
 			rows := groupIntoVisualRows(colSegs, medianH)
 			elems := processColumnRows(rows, medianH, doc.Width, nextID)
 			for _, el := range elems {
+				el.SetMeta("region", regIdx+1)
 				if len(reg.Columns) > 1 {
 					el.SetMeta("column", colIdx+1)
 				}
-				if el.Type == models.ElementHeading {
-					currentSection = el.Text
-				} else if currentSection != "" {
-					el.SetMeta("section", currentSection)
-				}
-				doc.Elements = append(doc.Elements, el)
+				flat = append(flat, el)
 			}
 		}
 	}
+
+	doc.Elements = BuildSectionTree(flat, nextID)
+	doc.RawOCR = raw
 
 	return doc, nil
 }
 
-// buildSegments splits OCR lines at wide horizontal gaps so multi-column text
-// and borderless table cells are represented as independent segments.
-func buildSegments(lines []models.OCRLine, medianH float64) []lineSegment {
-	var segs []lineSegment
-	splitGap := max(int(math.Round(medianH*1.9)), 24)
-
-	for _, line := range lines {
-		if strings.TrimSpace(line.Text) == "" && len(line.Words) == 0 {
-			continue
-		}
-		if len(line.Words) == 0 {
-			segs = append(segs, lineSegment{
-				Text:       strings.TrimSpace(line.Text),
-				BBox:       line.BBox,
-				Confidence: line.Confidence,
-			})
-			continue
-		}
-
-		// Sort words left-to-right within the line to guard against out-of-order engine results.
-		words := make([]models.OCRWord, len(line.Words))
-		copy(words, line.Words)
-		sort.SliceStable(words, func(i, j int) bool {
-			return words[i].BBox.X < words[j].BBox.X
-		})
-
-		var cur []models.OCRWord
-		flush := func() {
-			if len(cur) == 0 {
-				return
-			}
-			parts := make([]string, len(cur))
-			boxes := make([]models.BoundingBox, len(cur))
-			var confSum float64
-			var confN int
-			for i, w := range cur {
-				parts[i] = w.Text
-				boxes[i] = w.BBox
-				if w.Confidence > 0 {
-					confSum += w.Confidence
-					confN++
-				}
-			}
-			conf := line.Confidence
-			if confN > 0 {
-				conf = confSum / float64(confN)
-			}
-			segs = append(segs, lineSegment{
-				Text:       strings.TrimSpace(strings.Join(parts, " ")),
-				BBox:       models.UnionBoxes(boxes),
-				Confidence: conf,
-				Words:      append([]models.OCRWord(nil), cur...),
-			})
-			cur = nil
-		}
-
-		for _, w := range words {
-			if strings.TrimSpace(w.Text) == "" {
-				continue
-			}
-			if len(cur) > 0 {
-				prev := cur[len(cur)-1]
-				gap := prev.BBox.HorizontalGap(w.BBox)
-				localH := float64(max(prev.BBox.Height, w.BBox.Height))
-				threshold := splitGap
-				if localH > 0 {
-					t := int(math.Round(localH * 1.9))
-					if t > threshold {
-						threshold = t
-					}
-				}
-				if gap > threshold {
-					flush()
-				}
-			}
-			cur = append(cur, w)
-		}
-		flush()
-	}
-
-	return segs
-}
-
+// groupIntoVisualRows clusters horizontal segments that share the same visual baseline.
 func groupIntoVisualRows(segs []lineSegment, medianH float64) []visualRow {
 	if len(segs) == 0 {
 		return nil
@@ -193,6 +113,9 @@ func groupIntoVisualRows(segs []lineSegment, medianH float64) []visualRow {
 	sorted := make([]lineSegment, len(segs))
 	copy(sorted, segs)
 	sort.SliceStable(sorted, func(i, j int) bool {
+		if sameLineBaseline(sorted[i].BBox, sorted[j].BBox, medianH) {
+			return sorted[i].BBox.X < sorted[j].BBox.X
+		}
 		if sorted[i].BBox.Y != sorted[j].BBox.Y {
 			return sorted[i].BBox.Y < sorted[j].BBox.Y
 		}
@@ -203,8 +126,7 @@ func groupIntoVisualRows(segs []lineSegment, medianH float64) []visualRow {
 	for _, s := range sorted {
 		placed := false
 		for i := len(rows) - 1; i >= 0; i-- {
-			if rows[i].BBox.VerticalOverlapRatio(s.BBox) >= 0.45 ||
-				math.Abs(rows[i].BBox.CenterY()-s.BBox.CenterY()) <= medianH*0.45 {
+			if sameLineBaseline(rows[i].BBox, s.BBox, medianH) {
 				rows[i].Segments = append(rows[i].Segments, s)
 				rows[i].BBox = rows[i].BBox.Union(s.BBox)
 				placed = true
@@ -237,6 +159,8 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 	if len(rows) == 0 {
 		return nil
 	}
+
+	normalPitch := estimateNormalRowPitch(rows, medianH)
 
 	var out []*models.Element
 	i := 0
@@ -319,11 +243,10 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 			}
 		}
 
-		// 4. List check (bullet or numbered).
+		// 4. List check (bullet or numbered, with indentation-based nesting).
 		if isListItem(line.Text) {
 			j := i + 1
 			items := []lineSegment{line}
-			ordered := reOrderedPrefix.MatchString(line.Text)
 			for j < len(rows) {
 				gap := rows[j].BBox.Y - rows[j-1].BBox.Bottom()
 				if float64(gap) > medianH*2.2 {
@@ -336,7 +259,7 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 					continue
 				}
 				// Wrapped continuation line tightly below and clearly indented past the item marker.
-				if float64(gap) <= medianH*0.95 && nextLine.BBox.X >= line.BBox.X+int(medianH*0.65) && !isHeadingCandidate(nextLine, medianH, j, rows) {
+				if float64(gap) <= medianH*0.95 && nextLine.BBox.X >= items[len(items)-1].BBox.X+int(medianH*0.65) && !isHeadingCandidate(nextLine, medianH, j, rows) {
 					last := &items[len(items)-1]
 					last.Text += " " + nextLine.Text
 					last.BBox = last.BBox.Union(nextLine.BBox)
@@ -345,8 +268,41 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 				}
 				break
 			}
-			out = append(out, buildListElement(items, ordered, nextID))
+			out = append(out, buildListTree(items, medianH, nextID))
 			i = j
+			continue
+		}
+
+		// 4b. Standalone link or warning/error element.
+		if isLinkLine(line.Text) {
+			el := &models.Element{
+				ID:         nextID(),
+				Type:       models.ElementLink,
+				Text:       strings.TrimSpace(line.Text),
+				BBox:       line.BBox,
+				Confidence: line.Confidence,
+			}
+			el.SetMeta("url", strings.TrimSpace(line.Text))
+			out = append(out, el)
+			i++
+			continue
+		}
+		if isWarningLine(line.Text) {
+			el := &models.Element{
+				ID:         nextID(),
+				Type:       models.ElementWarning,
+				Text:       strings.TrimSpace(line.Text),
+				BBox:       line.BBox,
+				Confidence: line.Confidence,
+			}
+			lower := strings.ToLower(line.Text)
+			if strings.Contains(lower, "error") || strings.Contains(lower, "fatal") || strings.Contains(lower, "panic") || strings.Contains(lower, "exception") {
+				el.SetMeta("severity", "error")
+			} else {
+				el.SetMeta("severity", "warning")
+			}
+			out = append(out, el)
+			i++
 			continue
 		}
 
@@ -366,7 +322,20 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 			continue
 		}
 
-		// 6. Paragraph grouping.
+		// 6. Unclassifiable symbol-only noise -> unknown.
+		if !reHasAlphaNum.MatchString(line.Text) {
+			out = append(out, &models.Element{
+				ID:         nextID(),
+				Type:       models.ElementUnknown,
+				Text:       line.Text,
+				BBox:       line.BBox,
+				Confidence: line.Confidence,
+			})
+			i++
+			continue
+		}
+
+		// 7. Paragraph grouping (using line-height-normalized spacing, pitch, font size, indentation, and alignment).
 		j := i + 1
 		para := []lineSegment{line}
 		for j < len(rows) {
@@ -374,19 +343,17 @@ func processColumnRows(rows []visualRow, medianH float64, pageWidth int, nextID 
 				break
 			}
 			nextLine := collapseRow(rows[j])
-			gap := nextLine.BBox.Y - para[len(para)-1].BBox.Bottom()
-			if float64(gap) > medianH*1.45 {
+			if isParagraphBoundary(para, nextLine, medianH, normalPitch) {
 				break
 			}
-			// Do not absorb headings, list items, code lines, or terminal commands into a paragraph.
+			// Do not absorb headings, list items, links, warnings, code lines, or terminal commands into a paragraph.
 			if isHeadingCandidate(nextLine, medianH, j, rows) ||
 				isListItem(nextLine.Text) ||
+				isLinkLine(nextLine.Text) ||
+				isWarningLine(nextLine.Text) ||
 				isTerminalLine(nextLine.Text) ||
-				hasStrongCodeSignal(nextLine.Text) {
-				break
-			}
-			// Height jump indicates a font-size change (e.g. subheading).
-			if float64(nextLine.BBox.Height) > float64(para[0].BBox.Height)*1.3 {
+				hasStrongCodeSignal(nextLine.Text) ||
+				!reHasAlphaNum.MatchString(nextLine.Text) {
 				break
 			}
 			para = append(para, nextLine)
@@ -444,13 +411,15 @@ func buildParagraphElement(lines []lineSegment, nextID func() string) *models.El
 	if confN > 0 {
 		conf = confSum / float64(confN)
 	}
-	return &models.Element{
+	el := &models.Element{
 		ID:         nextID(),
 		Type:       models.ElementParagraph,
 		Text:       strings.Join(parts, " "),
 		BBox:       models.UnionBoxes(boxes),
 		Confidence: conf,
 	}
+	el.SetMeta("line_count", len(lines))
+	return el
 }
 
 func buildListElement(items []lineSegment, ordered bool, nextID func() string) *models.Element {
@@ -584,19 +553,30 @@ func isTerminalLine(text string) bool {
 	return reTerminalPrompt.MatchString(strings.TrimSpace(text))
 }
 
+func isWarningLine(text string) bool {
+	return reWarningLine.MatchString(strings.TrimSpace(text))
+}
+
+func isLinkLine(text string) bool {
+	return reLinkLine.MatchString(strings.TrimSpace(text))
+}
+
 func isHeadingCandidate(line lineSegment, medianH float64, idx int, rows []visualRow) bool {
 	t := strings.TrimSpace(line.Text)
 	if t == "" || len(t) > 120 {
 		return false
 	}
-	if isListItem(t) || isTerminalLine(t) || hasStrongCodeSignal(t) {
+	if isListItem(t) || isTerminalLine(t) || hasStrongCodeSignal(t) || isLinkLine(t) || isWarningLine(t) || !reHasAlphaNum.MatchString(t) {
 		return false
 	}
-	ratio := float64(line.BBox.Height) / medianH
-	if ratio >= 1.28 {
+	lineH := effectiveLineHeight(line)
+	ratio := lineH / medianH
+	// Require a clear size jump so tight-ink descender variation (e.g. 12px vs 16px)
+	// never promotes a normal body line to a heading.
+	if ratio >= 1.42 {
 		return true
 	}
-	// Short standalone line with no ending punctuation and generous gap below.
+	// Short standalone line with no ending punctuation and generous gap above & below.
 	if strings.HasSuffix(t, ".") || strings.HasSuffix(t, ",") || strings.HasSuffix(t, ";") {
 		return false
 	}
@@ -606,7 +586,7 @@ func isHeadingCandidate(line lineSegment, medianH float64, idx int, rows []visua
 		if idx > 0 {
 			gapAbove = float64(line.BBox.Y - rows[idx-1].BBox.Bottom())
 		}
-		if ratio >= 1.12 && gapBelow >= medianH*0.8 && gapAbove >= medianH*0.8 {
+		if ratio >= 1.18 && gapBelow >= medianH*0.75 && gapAbove >= medianH*0.75 {
 			return true
 		}
 	}
@@ -631,8 +611,16 @@ func headingLevel(height int, medianH float64) int {
 func estimateMedianLineHeight(lines []models.OCRLine) float64 {
 	heights := make([]float64, 0, len(lines))
 	for _, l := range lines {
-		if l.BBox.Height > 0 {
-			heights = append(heights, float64(l.BBox.Height))
+		b := sanitizeBox(l.BBox)
+		if b.Height > 0 {
+			heights = append(heights, float64(b.Height))
+		} else {
+			for _, w := range l.Words {
+				wb := sanitizeBox(w.BBox)
+				if wb.Height > 0 {
+					heights = append(heights, float64(wb.Height))
+				}
+			}
 		}
 	}
 	return medianFloat(heights)

@@ -82,6 +82,53 @@ func TestJSONExporter_PreservesStructureAndRawOCR(t *testing.T) {
 	}
 }
 
+func TestMarkdownExporter_SectionsAndNestedLists(t *testing.T) {
+	doc := &models.Document{
+		Elements: []*models.Element{
+			{
+				ID:   "sec-1",
+				Type: models.ElementSection,
+				Text: "Overview",
+				Children: []*models.Element{
+					{ID: "h-1", Type: models.ElementHeading, Text: "Overview", Metadata: map[string]any{"level": 1}},
+					{
+						ID:       "list-1",
+						Type:     models.ElementList,
+						Metadata: map[string]any{"ordered": false},
+						Children: []*models.Element{
+							{
+								ID:   "li-1",
+								Type: models.ElementParagraph,
+								Text: "Parent item",
+								Children: []*models.Element{
+									{
+										ID:       "list-2",
+										Type:     models.ElementList,
+										Metadata: map[string]any{"ordered": false},
+										Children: []*models.Element{
+											{ID: "li-1a", Type: models.ElementParagraph, Text: "Nested child"},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	out, err := NewMarkdownExporter().Export(doc)
+	if err != nil {
+		t.Fatalf("Export failed: %v", err)
+	}
+	md := string(out)
+	for _, want := range []string{"# Overview", "- Parent item", "  - Nested child"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("expected Markdown to contain %q\nGot:\n%s", want, md)
+		}
+	}
+}
+
 func BenchmarkMarkdownExport(b *testing.B) {
 	doc := sampleDocument()
 	exp := NewMarkdownExporter()

@@ -17,6 +17,7 @@ func NewTrayApp(service *Service) *TrayApp {
 	return t
 }
 
+func (*TrayApp) SetOpenUIFunc(func())      {}
 func (*TrayApp) Run(context.Context) error { return errUIUnsupported }
 func (*TrayApp) Notify(string, string)     {}
 

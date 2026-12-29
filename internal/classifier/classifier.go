@@ -29,22 +29,37 @@ func NewRuleClassifier() *RuleClassifier { return &RuleClassifier{} }
 // Ensure RuleClassifier satisfies document.ElementClassifier.
 var _ document.ElementClassifier = (*RuleClassifier)(nil)
 
-// Classify inspects doc.Elements and refines element types and metadata in place.
+// Classify inspects doc.Elements recursively and refines element types and metadata in place.
 // RawOCR is never modified.
 func (c *RuleClassifier) Classify(ctx context.Context, doc *models.Document, opts document.ClassifyOptions) error {
 	if doc == nil {
 		return nil
 	}
-	for _, el := range doc.Elements {
-		if err := ctx.Err(); err != nil {
-			return err
+	var walk func([]*models.Element) error
+	walk = func(list []*models.Element) error {
+		for _, el := range list {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if el == nil {
+				continue
+			}
+			if el.Type == models.ElementSection {
+				if err := walk(el.Children); err != nil {
+					return err
+				}
+				continue
+			}
+			c.classifyElement(el, opts.DeveloperMode)
+			if len(el.Children) > 0 && el.Type != models.ElementTable {
+				if err := walk(el.Children); err != nil {
+					return err
+				}
+			}
 		}
-		if el == nil {
-			continue
-		}
-		c.classifyElement(el, opts.DeveloperMode)
+		return nil
 	}
-	return nil
+	return walk(doc.Elements)
 }
 
 func (c *RuleClassifier) classifyElement(el *models.Element, devMode bool) {

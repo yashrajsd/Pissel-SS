@@ -22,87 +22,155 @@ type visualRow struct {
 	Segments []lineSegment
 }
 
-// region represents a vertically ordered zone containing either full-width lines
-// or left-to-right column slices.
+// region represents a vertically ordered horizontal zone containing either full-width lines
+// or left-to-right column slices (supports 2, 3, or more columns).
 type region struct {
+	BBox    models.BoundingBox
 	Columns [][]lineSegment
 }
 
-// splitColumnsPartitions detects vertical gutters across segments and splits
-// the page into ordered regions (preserving spanning headers/footers above or below columns).
+// splitColumnsPartitions detects horizontal regions and vertical column gutters
+// across segments, correctly supporting negative monitor/crop coordinates and
+// overlapping bounding boxes.
 func splitColumnsPartitions(segments []lineSegment, pageWidth int, medianH float64) []region {
-	if len(segments) < 4 || pageWidth <= 0 {
-		return []region{{Columns: [][]lineSegment{sortReadingOrderSimple(segments)}}}
+	if len(segments) < 4 {
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
 	}
 
-	// Build visual rows first so we know which rows are spanning vs multi-column.
 	rows := groupIntoVisualRows(segments, medianH)
 	if len(rows) < 2 {
-		return []region{{Columns: [][]lineSegment{sortReadingOrderSimple(segments)}}}
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
 	}
 
-	// Compute a gutter threshold wide enough to avoid splitting normal inter-word spaces.
-	gutterMin := max(int(medianH*2.2), pageWidth/18)
+	// Compute actual coordinate span so negative X coordinates work identically to positive X.
+	minX, maxX := segments[0].BBox.X, segments[0].BBox.Right()
+	for _, s := range segments[1:] {
+		if s.BBox.X < minX {
+			minX = s.BBox.X
+		}
+		if s.BBox.Right() > maxX {
+			maxX = s.BBox.Right()
+		}
+	}
+	spanW := maxX - minX
+	effectiveW := spanW
+	if pageWidth > effectiveW {
+		effectiveW = pageWidth
+	}
+	if effectiveW <= 0 || spanW <= 0 {
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
+	}
+
+	gutterMin := max(int(medianH*2.2), effectiveW/18)
 	if gutterMin < 28 {
 		gutterMin = 28
 	}
 
-	// Separate rows that contain multiple wide-gap segments or occupy a clear side.
-	// Find candidate vertical gutter X using projection of segments belonging to
-	// rows with >= 2 segments OR non-spanning single segments.
+	// Separate candidate non-spanning segments. Prefer rows that already carry >= 2 segments
+	// so wide single-line banners/headings (e.g. 60-67% of page width) never mask a real column gutter.
 	var nonSpanning []lineSegment
+	var multiRowSegs []lineSegment
 	for _, row := range rows {
-		if len(row.Segments) >= 2 || row.BBox.Width < int(float64(pageWidth)*0.68) {
+		if len(row.Segments) >= 2 {
+			multiRowSegs = append(multiRowSegs, row.Segments...)
+		} else if row.BBox.Width < int(float64(effectiveW)*0.50) {
 			nonSpanning = append(nonSpanning, row.Segments...)
 		}
 	}
+	if len(multiRowSegs) >= 4 {
+		nonSpanning = multiRowSegs
+	} else {
+		nonSpanning = append(nonSpanning, multiRowSegs...)
+	}
 	if len(nonSpanning) < 4 {
-		return []region{{Columns: [][]lineSegment{sortReadingOrderSimple(segments)}}}
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
 	}
 
-	// Find widest consistent vertical gap inside the central [20%..80%] of the page.
-	gutterX, found := findVerticalGutter(nonSpanning, pageWidth, gutterMin)
-	if !found {
-		return []region{{Columns: [][]lineSegment{sortReadingOrderSimple(segments)}}}
+	gutters := findVerticalGutters(nonSpanning, minX, maxX, gutterMin)
+	if len(gutters) == 0 {
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
 	}
 
-	// Partition rows into contiguous vertical bands: spanning vs columnar.
-	// A row is columnar if no single segment crosses gutterX.
+	numCols := len(gutters) + 1
 	var regions []region
 	var curSpanning []lineSegment
-	var curCols [2][]lineSegment
+	curCols := make([][]lineSegment, numCols)
 
 	flushSpanning := func() {
 		if len(curSpanning) > 0 {
-			regions = append(regions, region{Columns: [][]lineSegment{sortReadingOrderSimple(curSpanning)}})
+			regions = append(regions, region{
+				BBox:    segmentBounds(curSpanning),
+				Columns: [][]lineSegment{sortReadingOrderSimple(curSpanning)},
+			})
 			curSpanning = nil
 		}
 	}
+
 	flushCols := func() {
-		if len(curCols[0]) == 0 && len(curCols[1]) == 0 {
+		nonEmpty := 0
+		var all []lineSegment
+		for _, c := range curCols {
+			if len(c) > 0 {
+				nonEmpty++
+				all = append(all, c...)
+			}
+		}
+		if nonEmpty == 0 {
 			return
 		}
-		// Only keep as 2 columns if both sides have content; otherwise merge.
-		if len(curCols[0]) > 0 && len(curCols[1]) > 0 {
-			regions = append(regions, region{
-				Columns: [][]lineSegment{
-					sortReadingOrderSimple(curCols[0]),
-					sortReadingOrderSimple(curCols[1]),
-				},
-			})
+		if nonEmpty >= 2 {
+			cols := make([][]lineSegment, 0, nonEmpty)
+			for _, c := range curCols {
+				if len(c) > 0 {
+					cols = append(cols, sortReadingOrderSimple(c))
+				}
+			}
+			// Keep table-like bands intact so table reconstruction sees all columns together.
+			if looksLikeTableColumns(cols, medianH) {
+				regions = append(regions, region{
+					BBox:    segmentBounds(all),
+					Columns: [][]lineSegment{sortReadingOrderSimple(all)},
+				})
+			} else {
+				regions = append(regions, region{
+					BBox:    segmentBounds(all),
+					Columns: cols,
+				})
+			}
 		} else {
-			combined := append(curCols[0], curCols[1]...)
-			regions = append(regions, region{Columns: [][]lineSegment{sortReadingOrderSimple(combined)}})
+			regions = append(regions, region{
+				BBox:    segmentBounds(all),
+				Columns: [][]lineSegment{sortReadingOrderSimple(all)},
+			})
 		}
-		curCols[0] = nil
-		curCols[1] = nil
+		curCols = make([][]lineSegment, numCols)
 	}
 
 	for _, row := range rows {
 		crosses := false
 		for _, seg := range row.Segments {
-			if seg.BBox.X < gutterX && seg.BBox.Right() > gutterX {
-				crosses = true
+			for _, gx := range gutters {
+				if seg.BBox.X < gx && seg.BBox.Right() > gx {
+					crosses = true
+					break
+				}
+			}
+			if crosses {
 				break
 			}
 		}
@@ -112,54 +180,57 @@ func splitColumnsPartitions(segments []lineSegment, pageWidth int, medianH float
 		} else {
 			flushSpanning()
 			for _, seg := range row.Segments {
-				if seg.BBox.Right() <= gutterX {
-					curCols[0] = append(curCols[0], seg)
-				} else {
-					curCols[1] = append(curCols[1], seg)
+				colIdx := 0
+				for colIdx < len(gutters) && seg.BBox.X >= gutters[colIdx] {
+					colIdx++
 				}
+				curCols[colIdx] = append(curCols[colIdx], seg)
 			}
 		}
 	}
 	flushCols()
 	flushSpanning()
 
-	// Sanity check: if a candidate 2-column band actually looks like a table
-	// (matching Y baselines across rows AND short cell-like segments or 3+ aligned columns),
-	// keep all segments together so table detection reconstructs every column!
-	for i := range regions {
-		if len(regions[i].Columns) == 2 && looksLikeTableBand(regions[i].Columns[0], regions[i].Columns[1], medianH) {
-			merged := append([]lineSegment{}, regions[i].Columns[0]...)
-			merged = append(merged, regions[i].Columns[1]...)
-			regions[i].Columns = [][]lineSegment{sortReadingOrderSimple(merged)}
-		}
-	}
-
 	if len(regions) == 0 {
-		return []region{{Columns: [][]lineSegment{sortReadingOrderSimple(segments)}}}
+		return []region{{
+			BBox:    segmentBounds(segments),
+			Columns: [][]lineSegment{sortReadingOrderSimple(segments)},
+		}}
 	}
 	return regions
 }
 
-func findVerticalGutter(segs []lineSegment, pageWidth, minGap int) (int, bool) {
-	if pageWidth <= 0 || pageWidth > 16384 {
-		return 0, false
+// findVerticalGutters finds all clear vertical column-separating gaps within [minX..maxX].
+// Shifting coordinates by -minX guarantees correct behavior for negative monitor coordinates.
+func findVerticalGutters(segs []lineSegment, minX, maxX, minGap int) []int {
+	spanW := maxX - minX
+	if spanW <= 0 || spanW > 32768 {
+		return nil
 	}
-	// Mark occupied X coordinates using segments.
-	occupied := make([]int, pageWidth)
+
+	occupied := make([]int, spanW)
 	for _, s := range segs {
-		x0 := max(0, min(s.BBox.X, pageWidth-1))
-		x1 := max(x0+1, min(s.BBox.Right(), pageWidth))
+		x0 := max(0, min(s.BBox.X-minX, spanW-1))
+		x1 := max(x0+1, min(s.BBox.Right()-minX, spanW))
 		for x := x0; x < x1; x++ {
 			occupied[x]++
 		}
 	}
 
-	searchStart := pageWidth / 5
-	searchEnd := (pageWidth * 4) / 5
-	bestStart, bestEnd := -1, -1
+	// Search away from outer margins ([12%..88%]) to support 2-column and 3-column layouts cleanly.
+	searchStart := spanW / 8
+	searchEnd := (spanW * 7) / 8
+	if searchEnd <= searchStart {
+		return nil
+	}
+
+	type gapRange struct {
+		start int
+		end   int
+	}
+	var gaps []gapRange
 	inGap := false
 	gStart := 0
-
 	for x := searchStart; x < searchEnd; x++ {
 		if occupied[x] == 0 {
 			if !inGap {
@@ -167,85 +238,119 @@ func findVerticalGutter(segs []lineSegment, pageWidth, minGap int) (int, bool) {
 				gStart = x
 			}
 		} else if inGap {
-			if x-gStart > bestEnd-bestStart {
-				bestStart, bestEnd = gStart, x
+			if x-gStart >= minGap {
+				gaps = append(gaps, gapRange{gStart, x})
 			}
 			inGap = false
 		}
 	}
-	if inGap && searchEnd-gStart > bestEnd-bestStart {
-		bestStart, bestEnd = gStart, searchEnd
+	if inGap && searchEnd-gStart >= minGap {
+		gaps = append(gaps, gapRange{gStart, searchEnd})
 	}
-	if bestEnd-bestStart < minGap {
-		return 0, false
+	if len(gaps) == 0 {
+		return nil
 	}
 
-	gutter := (bestStart + bestEnd) / 2
-	// Require substantial content on both sides so a single indented line doesn't trigger a column split.
-	leftCount, rightCount := 0, 0
-	for _, s := range segs {
-		if s.BBox.Right() <= gutter {
-			leftCount++
-		} else if s.BBox.X >= gutter {
-			rightCount++
+	// Require at least 2 segments in every column bucket formed by the accepted gutters.
+	var candidates []int
+	for _, g := range gaps {
+		candidates = append(candidates, minX+(g.start+g.end)/2)
+	}
+	sort.Ints(candidates)
+
+	var accepted []int
+	for _, gx := range candidates {
+		trial := append(append([]int(nil), accepted...), gx)
+		sort.Ints(trial)
+		counts := make([]int, len(trial)+1)
+		for _, s := range segs {
+			idx := 0
+			for idx < len(trial) && s.BBox.X >= trial[idx] {
+				idx++
+			}
+			counts[idx]++
+		}
+		allPopulated := true
+		for _, c := range counts {
+			if c < 2 {
+				allPopulated = false
+				break
+			}
+		}
+		if allPopulated {
+			accepted = trial
 		}
 	}
-	if leftCount < 2 || rightCount < 2 {
-		return 0, false
-	}
-	return gutter, true
+
+	return accepted
 }
 
-func looksLikeTableBand(left, right []lineSegment, medianH float64) bool {
-	if len(left) < 2 || len(right) < 2 {
+func looksLikeTableColumns(cols [][]lineSegment, medianH float64) bool {
+	if len(cols) < 2 {
 		return false
 	}
-	leftRows := groupIntoVisualRows(left, medianH)
-	rightRows := groupIntoVisualRows(right, medianH)
 
-	// If either side already has >= 2 columns on matching rows (e.g. a 3+ column table),
-	// definitely keep the band together as a table!
-	leftMulti, rightMulti := 0, 0
-	for _, r := range leftRows {
-		if len(r.Segments) >= 2 {
-			leftMulti++
-		}
-	}
-	for _, r := range rightRows {
-		if len(r.Segments) >= 2 {
-			rightMulti++
-		}
-	}
-	if leftMulti >= 2 || rightMulti >= 2 {
-		return true
+	colRows := make([][]visualRow, len(cols))
+	for i, c := range cols {
+		colRows[i] = groupIntoVisualRows(c, medianH)
 	}
 
-	if len(leftRows) != len(rightRows) {
+	// If any column contains rows with multiple segments already (e.g. merged sub-columns),
+	// keep the band together so table detection clusters all columns consistently.
+	for _, rows := range colRows {
+		multi := 0
+		for _, r := range rows {
+			if len(r.Segments) >= 2 {
+				multi++
+			}
+		}
+		if multi >= 2 {
+			return true
+		}
+	}
+
+	// Check whether all columns share the exact same number of baseline-aligned rows
+	// and carry short cell-like text (<= 2.5 words on average per cell).
+	rowCount := len(colRows[0])
+	if rowCount < 2 {
 		return false
 	}
-	matched := 0
+	for i := 1; i < len(colRows); i++ {
+		if len(colRows[i]) != rowCount {
+			return false
+		}
+	}
+
 	totalWords := 0
 	totalSegs := 0
-	for i := range leftRows {
-		if leftRows[i].BBox.VerticalOverlapRatio(rightRows[i].BBox) >= 0.45 {
-			matched++
-		}
-		for _, s := range leftRows[i].Segments {
-			totalWords += len(strings.Fields(s.Text))
-			totalSegs++
-		}
-		for _, s := range rightRows[i].Segments {
-			totalWords += len(strings.Fields(s.Text))
-			totalSegs++
+	for r := 0; r < rowCount; r++ {
+		ref := colRows[0][r].BBox
+		for c := 0; c < len(colRows); c++ {
+			if c > 0 && !sameLineBaseline(ref, colRows[c][r].BBox, medianH) {
+				return false
+			}
+			for _, s := range colRows[c][r].Segments {
+				totalWords += len(strings.Fields(s.Text))
+				totalSegs++
+			}
 		}
 	}
 	if totalSegs == 0 {
 		return false
 	}
 	avgWords := float64(totalWords) / float64(totalSegs)
-	// Tables have matching row baselines and short cell strings (<= 2.5 words avg).
-	// Prose columns have longer lines (e.g. 3-10 words per line).
-	return matched == len(leftRows) && avgWords <= 2.5
+	return avgWords <= 2.5
+}
+
+func segmentBounds(segs []lineSegment) models.BoundingBox {
+	if len(segs) == 0 {
+		return models.BoundingBox{}
+	}
+	boxes := make([]models.BoundingBox, len(segs))
+	for i, s := range segs {
+		boxes[i] = s.BBox
+	}
+	return models.UnionBoxes(boxes)
 }
 
 func sortReadingOrderSimple(segs []lineSegment) []lineSegment {
@@ -253,9 +358,15 @@ func sortReadingOrderSimple(segs []lineSegment) []lineSegment {
 	copy(out, segs)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].BBox.VerticalOverlapRatio(out[j].BBox) >= 0.5 {
-			return out[i].BBox.X < out[j].BBox.X
+			if out[i].BBox.X != out[j].BBox.X {
+				return out[i].BBox.X < out[j].BBox.X
+			}
+			return out[i].BBox.Y < out[j].BBox.Y
 		}
-		return out[i].BBox.Y < out[j].BBox.Y
+		if out[i].BBox.Y != out[j].BBox.Y {
+			return out[i].BBox.Y < out[j].BBox.Y
+		}
+		return out[i].BBox.X < out[j].BBox.X
 	})
 	return out
 }

@@ -1,0 +1,623 @@
+import { api, subscribeEvents } from "./services/api.js";
+import { escapeHTML, icons, openModal, showToast } from "./components/ui.js";
+import { renderDashboard } from "./pages/dashboard.js";
+import { renderViewer } from "./pages/viewer.js";
+import { renderIntegrations } from "./pages/integrations.js";
+import { renderOCREngines, updateSetupProgress } from "./pages/ocr.js";
+import { renderSettings } from "./pages/settings.js";
+
+const state = {
+  page: "dashboard",
+  viewerTab: "visual",
+  selectedCaptureId: null,
+  config: {},
+  ocr_status: "ready",
+  ocr_active_engine: "paddle_ocr",
+  ocr_active_config: {},
+  ocr_hardware: {},
+  ocr_engines: [],
+  ocr_models: [],
+  ocr_runtime: {},
+  ocr_dependency_plan: {},
+  ocr_dependency_plans: {},
+  ocr_restore_warning: "",
+  ocr_storage: { models_dir: "", total_bytes: 0, items: [] },
+  ocr_diagnostics: [],
+  ocr_test_results: {},
+  ocr_install_progress: {},
+  ocr_comparison: null,
+  mcp: { state: "stopped", port: 43817, endpoint: "http://127.0.0.1:43817/mcp", clients: [] },
+  integrations: [],
+  history: [],
+  activity: [],
+  pending_approvals: [],
+};
+
+const navItems = [
+  { id: "dashboard", label: "Dashboard", icon: icons.home },
+  { id: "viewer", label: "Result Viewer", icon: icons.doc },
+  { id: "ocr", label: "OCR Engines", icon: icons.spark },
+  { id: "integrations", label: "Integrations", icon: icons.plug },
+  { id: "settings", label: "Settings", icon: icons.settings },
+];
+
+function renderNav() {
+  const nav = document.getElementById("nav-list");
+  nav.innerHTML = navItems.map((item) => {
+    const badge = item.id === "viewer" && state.history.length ? `<span class="nav-badge">${state.history.length}</span>` : "";
+    return `
+      <button class="nav-item ${state.page === item.id ? "active" : ""}" data-nav="${item.id}" type="button">
+        ${item.icon}
+        <span>${item.label}</span>
+        ${badge}
+      </button>
+    `;
+  }).join("");
+  nav.querySelectorAll("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => actions.navigate(btn.dataset.nav));
+  });
+
+  const dot = document.getElementById("sidebar-mcp-dot");
+  const txt = document.getElementById("sidebar-mcp-text");
+  dot.className = `status-dot ${state.mcp?.state || "stopped"}`;
+  txt.textContent = state.mcp?.state === "running"
+    ? `MCP · :${state.mcp.port}`
+    : `MCP ${state.mcp?.state || "stopped"}`;
+}
+
+function renderBanner() {
+  const banner = document.getElementById("capture-banner");
+  const text = document.getElementById("capture-banner-text");
+  if (state.ocr_status === "capturing" || state.ocr_status === "processing") {
+    banner.classList.remove("hidden");
+    text.textContent = state.ocr_status === "capturing"
+      ? "Select a region on your screen (press Esc to cancel)..."
+      : "Running offline OCR & layout analysis...";
+  } else {
+    banner.classList.add("hidden");
+  }
+}
+
+function renderPage() {
+  document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
+  renderNav();
+  renderBanner();
+  const root = document.getElementById("page-root");
+  const ctx = { state, actions };
+  switch (state.page) {
+    case "viewer": renderViewer(root, ctx); break;
+    case "ocr": renderOCREngines(root, ctx); break;
+    case "integrations": renderIntegrations(root, ctx); break;
+    case "settings": renderSettings(root, ctx); break;
+    default: renderDashboard(root, ctx);
+  }
+}
+
+function showApprovalModal(req) {
+  openModal({
+    title: "AI Screen Capture Request",
+    bodyHTML: `
+      <p style="margin-top:0"><strong>${escapeHTML(req.client_name || "An AI client")}</strong> is requesting permission to run <code>${escapeHTML(req.tool)}</code> and capture a new screen region.</p>
+      ${req.reason ? `<div class="card" style="padding:10px 12px;background:var(--bg-subtle);font-size:13px">${escapeHTML(req.reason)}</div>` : ""}
+      <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:0">Only if you approve will the selection overlay open so you choose exactly what is captured and sent back.</p>
+    `,
+    footerButtons: [
+      {
+        label: "Deny",
+        className: "btn-danger",
+        onClick: async () => {
+          await api.resolveApproval(req.id, false);
+          showToast("Capture request denied");
+        },
+      },
+      {
+        label: "Approve & Select Region",
+        className: "btn-primary",
+        onClick: async () => {
+          await api.resolveApproval(req.id, true);
+          showToast("Approved — select a region on screen", "success");
+        },
+      },
+    ],
+  });
+}
+
+const actions = {
+  navigate(page) {
+    state.page = page;
+    renderPage();
+  },
+  openCapture(id) {
+    state.selectedCaptureId = id;
+    state.page = "viewer";
+    renderPage();
+  },
+  setViewerTab(tab) {
+    state.viewerTab = tab;
+    renderPage();
+  },
+  async triggerCapture() {
+    try {
+      await api.triggerCapture();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async copyCapture(id, format) {
+    try {
+      await api.copyCapture(id, format);
+      showToast(`Copied ${format} to clipboard`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async saveCapture(id, format) {
+    try {
+      const res = await api.saveCapture(id, format);
+      if (res?.cancelled) return;
+      showToast(`Saved to ${res.path}`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async sendToAI(id) {
+    try {
+      const res = await api.sendToAI(id);
+      showToast(res.message, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async copyText(text, msg = "Copied to clipboard") {
+    try {
+      await api.copyText(text);
+      showToast(msg, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async setMCPEnabled(enabled) {
+    try {
+      state.mcp = enabled ? await api.startMCP() : await api.stopMCP();
+      state.integrations = (await api.getState()).integrations;
+      showToast(enabled ? `MCP server running on :${state.mcp.port}` : "MCP server stopped", enabled ? "success" : "default");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+      await refreshState();
+    }
+  },
+  async restartMCP() {
+    try {
+      state.mcp = await api.restartMCP();
+      showToast(`MCP server restarted on :${state.mcp.port}`, "success");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async toggleMCP() {
+    await actions.setMCPEnabled(state.mcp?.state !== "running");
+  },
+  async toggleDevMode() {
+    await actions.saveSettings({ ...state.config, developer_mode: !state.config?.developer_mode });
+  },
+  async saveSettings(nextCfg) {
+    try {
+      state.config = await api.saveSettings(nextCfg);
+      showToast("Settings saved", "success");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async previewAndConnect(id) {
+    try {
+      const preview = await api.previewIntegration(id);
+      openModal({
+        title: `Connect ${preview.client_name}`,
+        bodyHTML: `
+          <p style="margin-top:0;font-size:13px;color:var(--text-secondary)">${escapeHTML(preview.summary)}</p>
+          <div class="diff-grid">
+            <div>
+              <div class="diff-label">${preview.exists ? "Current File" : "Current File (will be created)"}</div>
+              <pre class="snippet-box" style="max-height:260px">${escapeHTML(preview.current_json || "(empty)")}</pre>
+            </div>
+            <div>
+              <div class="diff-label">Proposed Merged JSON</div>
+              <pre class="snippet-box" style="max-height:260px;border-color:var(--accent)">${escapeHTML(preview.proposed_json)}</pre>
+            </div>
+          </div>
+        `,
+        footerButtons: [
+          { label: "Cancel" },
+          {
+            label: "Confirm & Apply",
+            className: "btn-primary",
+            onClick: async () => {
+              const res = await api.applyIntegration(id);
+              state.integrations = res.integrations;
+              showToast(`${preview.client_name} configured safely`, "success");
+              renderPage();
+            },
+          },
+        ],
+      });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async testIntegration(id) {
+    try {
+      const res = await api.testIntegration(id);
+      state.integrations = res.integrations;
+      showToast(res.result.message, res.result.ok ? "success" : "error");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async disconnectIntegration(id) {
+    try {
+      state.integrations = await api.disconnectIntegration(id);
+      showToast("Integration entry removed cleanly");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async refreshOCR() {
+    try {
+      const s = await api.getOCRState();
+      state.ocr_active_engine = s.active_engine;
+      state.ocr_active_config = s.active_config || {};
+      state.ocr_hardware = s.hardware;
+      state.ocr_engines = s.engines;
+      if (s.models) state.ocr_models = s.models;
+      if (s.runtime) state.ocr_runtime = s.runtime;
+      if (s.dependency_plan) state.ocr_dependency_plan = s.dependency_plan;
+      state.ocr_restore_warning = s.restore_warning || "";
+      if (s.storage) state.ocr_storage = s.storage;
+      if (s.diagnostics) state.ocr_diagnostics = s.diagnostics;
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async validateOCRRuntime() {
+    try {
+      showToast("Validating isolated PaddleOCR Python packages…");
+      const res = await api.validateOCRRuntime();
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      if (res.dependency_plan) state.ocr_dependency_plan = res.dependency_plan;
+      if (res.engines) state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.diagnostics) state.ocr_diagnostics = res.diagnostics;
+      showToast(res.runtime?.valid ? "PaddleOCR runtime verified!" : (res.runtime?.error_message || "Runtime validation failed"), res.runtime?.valid ? "success" : "error");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async applyOCRModel(engine, model_id, opts = {}) {
+    if (state.ocrApplying) return;
+    state.ocrApplying = model_id;
+    renderPage();
+    try {
+      showToast(`Initializing & applying ${model_id}…`);
+      const res = await api.applyOCRModel({ engine, model_id, ...opts });
+      state.ocr_active_engine = res.active_engine;
+      state.ocr_active_config = res.active_config || {};
+      if (res.engines) state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      if (res.diagnostics) state.ocr_diagnostics = res.diagnostics;
+      state.ocr_restore_warning = "";
+      state.config.ocr = { ...state.config.ocr, ...res.active_config, engine: res.active_engine };
+      const backend = res.engines?.find(e => e.id === engine)?.active_backend;
+      if (opts.execution === "gpu" && engine === "paddle_ocr" && backend === "cpu") {
+        showToast("DirectML unavailable. PaddleOCR is using CPU.");
+      } else {
+        showToast(`${model_id} is active${backend ? " on " + backend.toUpperCase() : ""}`, "success");
+      }
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+      await actions.refreshOCR();
+    } finally {
+      state.ocrApplying = "";
+      if (state.page === "ocr") renderPage();
+    }
+  },
+  async selectOCREngine(engine, opts) {
+    if (state.ocrApplying) return;
+    state.ocrApplying = engine;
+    renderPage();
+    try {
+      const res = await api.selectOCREngine({ engine, ...opts });
+      state.ocr_active_engine = res.active_engine;
+      state.ocr_active_config = res.active_config || {};
+      state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      if (res.diagnostics) state.ocr_diagnostics = res.diagnostics;
+      state.ocr_restore_warning = "";
+      state.config.ocr = { ...state.config.ocr, ...res.active_config, engine: res.active_engine };
+      const label = res.active_config?.model_id
+        ? `${res.active_engine} (${res.active_config.model_id})`
+        : res.active_engine;
+      showToast(`Active OCR: ${label}`, "success");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+      await actions.refreshOCR();
+    } finally {
+      state.ocrApplying = "";
+      if (state.page === "ocr") renderPage();
+    }
+  },
+  async installOCREngine(engine, opts = {}) {
+    try {
+      const payload = typeof opts === "string" ? { engine, language: opts } : { engine, ...opts };
+      if (engine === "paddle_ocr") {
+        state.ocr_install_progress.paddle_ocr = {state: "installing", target: payload.model_id, message: "Preparing download..."};
+        renderPage();
+      }
+      await api.installOCREngine(payload);
+      showToast(`Starting setup for ${engine}…`);
+    } catch (err) {
+      if (engine === "paddle_ocr") {
+        delete state.ocr_install_progress.paddle_ocr;
+        if (state.page === "ocr") renderPage();
+      }
+      showToast(err.message, "error");
+    }
+  },
+  async selectOCRPython(path) {
+    try {
+      const res = await api.selectOCRPython(path);
+      state.config = {
+        ...state.config,
+        ocr: { ...(state.config.ocr || {}), python_path: res.python?.path || path },
+      };
+      await actions.refreshOCR();
+      showToast("Selected Python executable saved", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async checkOCRRequirements(engine) {
+    try {
+      const plan = await api.getOCRRequirements(engine);
+      state.ocr_dependency_plans[engine] = plan;
+      renderPage();
+      return plan;
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async installOCRDependencies(engine, pythonPath) {
+    try {
+      await api.installOCRDependencies({ engine, python_path: pythonPath, approved: true });
+      showToast(`Installing ${engine} dependencies…`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async uninstallOCRDependencies(engine) {
+    try {
+      const res = await api.uninstallOCRDependencies(engine);
+      state.ocr_engines = res.engines || state.ocr_engines;
+      state.ocr_models = res.models || state.ocr_models;
+      state.ocr_runtime = res.runtime || {};
+      if (res.engine_id === "paddle_ocr") state.ocr_dependency_plan = res.dependency_plan || {};
+      if (res.engine_id && res.dependency_plan) state.ocr_dependency_plans[res.engine_id] = res.dependency_plan;
+      state.ocr_storage = res.storage || state.ocr_storage;
+      showToast("App-managed OCR dependencies removed; models and system Python are untouched", "success");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async clearOCRDiagnostics() {
+    try {
+      const res = await api.clearOCRDiagnostics();
+      state.ocr_diagnostics = res.diagnostics || [];
+      showToast("Diagnostics cleared");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async cancelOCRDownload(engine) {
+    try {
+      await api.cancelOCRDownload(engine);
+      showToast(`Cancelling ${engine} download…`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async removeOCRModel(engine, modelId) {
+    try {
+      const res = await api.removeOCRModel(engine, modelId);
+      state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      state.ocr_storage = res.storage;
+      showToast(`Removed model ${modelId}`);
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async uninstallOCREngine(engine) {
+    try {
+      const res = await api.uninstallOCREngine(engine);
+      state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      await actions.refreshOCR();
+      showToast(`Removed ${engine} files`);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async testOCREngine(engine, opts, captureId) {
+    try {
+      showToast(`Running inference test on ${engine}…`);
+      const res = await api.testOCREngine({ engine, ...opts, capture_id: captureId });
+      if (res.engines) state.ocr_engines = res.engines;
+      if (res.models) state.ocr_models = res.models;
+      if (res.runtime) state.ocr_runtime = res.runtime;
+      if (res.diagnostics) state.ocr_diagnostics = res.diagnostics;
+      state.ocr_test_results[engine] = {
+        ok: Boolean(res.ok),
+        error: res.error || "",
+        health: res.health || {},
+        result: res.result || null,
+        model_id: res.model_id || opts?.model_id || "",
+        used_synthetic: Boolean(res.used_synthetic),
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      if (!res.ok) {
+        showToast(`${engine}: ${res.error || res.health?.message}`, "error");
+        renderPage();
+        return;
+      }
+      const ms = res.result ? ` (${res.result.duration_ms} ms)` : "";
+      showToast(`${engine} inference succeeded${ms}`, "success");
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+  async compareOCREngines(captureId, payload) {
+    try {
+      const body = Array.isArray(payload)
+        ? { capture_id: captureId, engines: payload }
+        : { capture_id: captureId, targets: payload };
+      state.ocr_comparison = await api.compareOCREngines(body);
+      renderPage();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  },
+};
+
+async function refreshState() {
+  const s = await api.getState();
+  Object.assign(state, s);
+  if (!state.selectedCaptureId && state.history.length > 0) {
+    state.selectedCaptureId = state.history[0].id;
+  }
+  renderPage();
+}
+
+async function init() {
+  document.getElementById("sidebar-mcp-pill").addEventListener("click", () => actions.navigate("integrations"));
+  try {
+    await refreshState();
+  } catch (err) {
+    document.getElementById("page-root").innerHTML = `<div class="card"><h3>Unable to connect to local backend</h3><p>${escapeHTML(err.message)}</p></div>`;
+    return;
+  }
+
+  api.getOCRRequirements("paddle_ocr").then(plan => {
+    if (!state.ocr_runtime.valid && !plan.python_compatible && !plan.detected_pythons?.some(py => py.compatible_paddle)) {
+      showToast("PaddleOCR needs 64-bit Python 3.10-3.12. Windows OCR is ready.");
+    }
+    if (!state.ocr_dependency_plan.selected_python) state.ocr_dependency_plan = plan;
+    if (state.page === "ocr") renderPage();
+  }).catch(() => {}); // Setup probes again on demand.
+  subscribeEvents((evt) => {
+    switch (evt.type) {
+      case "capture_progress":
+        state.ocr_status = evt.payload?.status || "ready";
+        renderBanner();
+        if (state.page === "dashboard") renderPage();
+        break;
+      case "capture_complete":
+        if (evt.payload) {
+          state.history = [evt.payload, ...state.history.filter((h) => h.id !== evt.payload.id)].slice(0, 20);
+          state.selectedCaptureId = evt.payload.id;
+          state.ocr_status = "ready";
+          state.page = "viewer";
+          showToast(`Extracted ${evt.payload.document?.elements?.length || 0} root node(s)`, "success");
+          renderPage();
+        }
+        break;
+      case "mcp_status":
+        state.mcp = evt.payload;
+        api.getState().then((s) => {
+          state.integrations = s.integrations;
+          renderPage();
+        }).catch(() => renderPage());
+        break;
+      case "activity":
+        if (evt.payload) {
+          state.activity = [evt.payload, ...state.activity].slice(0, 50);
+          if (state.page === "dashboard") renderPage();
+        }
+        break;
+      case "approval_request":
+        if (evt.payload) showApprovalModal(evt.payload);
+        break;
+      case "config_updated":
+        if (evt.payload) {
+          state.config = evt.payload;
+          renderPage();
+        }
+        break;
+      case "ocr_install_progress":
+        if (evt.payload?.engine_id) {
+          state.ocr_install_progress[evt.payload.engine_id] = evt.payload;
+          if (evt.payload.engine_id === "paddle_ocr" && updateSetupProgress(evt.payload)) break;
+          if (["complete", "error", "cancelled", "uninstalled"].includes(evt.payload.phase)) {
+            if (evt.payload.phase === "error") {
+              showToast(evt.payload.error || evt.payload.message, "error");
+            }
+            if (evt.payload.engine_id !== "paddle_ocr") actions.refreshOCR();
+          } else if (state.page === "ocr") {
+            renderPage();
+          }
+        }
+        break;
+      case "ocr_engines_updated":
+        if (evt.payload?.engine_id) delete state.ocr_install_progress[evt.payload.engine_id];
+        if (evt.payload?.engines) state.ocr_engines = evt.payload.engines;
+        if (evt.payload?.models) state.ocr_models = evt.payload.models;
+        if (evt.payload?.runtime) state.ocr_runtime = evt.payload.runtime;
+        if (evt.payload?.dependency_plan && evt.payload?.engine_id === "paddle_ocr") {
+          state.ocr_dependency_plan = evt.payload.dependency_plan;
+        }
+        if (evt.payload?.dependency_plan && evt.payload?.engine_id) {
+          state.ocr_dependency_plans[evt.payload.engine_id] = evt.payload.dependency_plan;
+        }
+        if (evt.payload?.storage) state.ocr_storage = evt.payload.storage;
+        if (evt.payload?.diagnostics) state.ocr_diagnostics = evt.payload.diagnostics;
+        if (evt.payload?.activated) {
+          showToast(evt.payload.health_message, "success");
+        } else if (evt.payload?.activation_failed) {
+          showToast(evt.payload.health_message, "error");
+        } else if (evt.payload?.ready_to_default) {
+          showToast(`${evt.payload.engine_id} verified — click "Apply" on the model card to activate`, "success");
+        }
+        if (state.page === "ocr") renderPage();
+        break;
+      case "ocr_engine_changed":
+        if (evt.payload) {
+          state.ocr_restore_warning = "";
+          state.ocr_active_engine = evt.payload.active_engine;
+          if (evt.payload.active_config) state.ocr_active_config = evt.payload.active_config;
+          if (evt.payload.engines) state.ocr_engines = evt.payload.engines;
+          if (evt.payload.models) state.ocr_models = evt.payload.models;
+          if (evt.payload.runtime) state.ocr_runtime = evt.payload.runtime;
+          if (evt.payload.diagnostics) state.ocr_diagnostics = evt.payload.diagnostics;
+          if (state.page === "ocr" || state.page === "dashboard") renderPage();
+        }
+        break;
+    }
+  });
+}
+
+init();

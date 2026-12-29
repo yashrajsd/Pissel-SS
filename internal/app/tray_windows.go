@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/yashrajsd/pissel/internal/capture"
+	"github.com/yashrajsd/pissel/internal/mcp"
 )
 
 var (
@@ -73,6 +74,7 @@ const (
 
 	trayHotkeyID = 101
 
+	menuOpenUI       = 1000
 	menuCapture      = 1001
 	menuShowResult   = 1002
 	menuFmtMarkdown  = 1003
@@ -82,6 +84,7 @@ const (
 	menuCopyMarkdown = 1007
 	menuCopyJSON     = 1008
 	menuExit         = 1009
+	menuToggleMCP    = 1010
 )
 
 type winPoint struct {
@@ -146,9 +149,17 @@ type TrayApp struct {
 	mu      sync.Mutex
 	hwnd    uintptr
 	hIcon   uintptr
+	openUI  func()
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+}
+
+// SetOpenUIFunc registers a callback that opens the main light-themed desktop window.
+func (t *TrayApp) SetOpenUIFunc(fn func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.openUI = fn
 }
 
 var (
@@ -344,8 +355,21 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 	defer procDestroyMenu.Call(menu)
 
 	cfg := t.service.Config()
+	if t.openUI != nil {
+		appendMenuItem(menu, mfString, menuOpenUI, "Open Pixel → Structure")
+	}
 	appendMenuItem(menu, mfString, menuCapture, "Capture Region ("+cfg.Hotkey+")")
-	appendMenuItem(menu, mfString, menuShowResult, "Show Last Result")
+	appendMenuItem(menu, mfString, menuShowResult, "Show Last Result (Quick)")
+	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+
+	mcpStatus := t.service.MCP().Status()
+	mcpFlags := uintptr(mfString)
+	mcpLabel := "Enable AI Integration (MCP)"
+	if mcpStatus.State == mcp.StateRunning {
+		mcpFlags |= mfChecked
+		mcpLabel = fmt.Sprintf("MCP Running (:%d)", mcpStatus.Port)
+	}
+	appendMenuItem(menu, mcpFlags, menuToggleMCP, mcpLabel)
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
 	mdFlags := uintptr(mfString)
@@ -387,10 +411,31 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 
 func (t *TrayApp) handleCommand(cmd int) {
 	switch cmd {
+	case menuOpenUI:
+		t.mu.Lock()
+		fn := t.openUI
+		t.mu.Unlock()
+		if fn != nil {
+			go fn()
+		}
 	case menuCapture:
 		t.startCaptureAsync()
 	case menuShowResult:
 		t.openResultWindowAsync(t.service.LastResult())
+	case menuToggleMCP:
+		running := t.service.MCP().Status().State == mcp.StateRunning
+		t.wg.Add(1)
+		go func() {
+			defer t.wg.Done()
+			st, err := t.service.SetMCPEnabled(t.ctx, !running)
+			if err != nil {
+				t.Notify("Pixel to Structure", "MCP error: "+err.Error())
+			} else if st.State == mcp.StateRunning {
+				t.Notify("Pixel to Structure", fmt.Sprintf("MCP server running on 127.0.0.1:%d", st.Port))
+			} else {
+				t.Notify("Pixel to Structure", "MCP server stopped.")
+			}
+		}()
 	case menuFmtMarkdown:
 		t.service.SetDefaultFormat(FormatMarkdown)
 		t.Notify("Pixel to Structure", "Default format set to Markdown.")
@@ -453,7 +498,14 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		case wmLButtonUp:
 			t.startCaptureAsync()
 		case wmLButtonDbl:
-			t.openResultWindowAsync(t.service.LastResult())
+			t.mu.Lock()
+			fn := t.openUI
+			t.mu.Unlock()
+			if fn != nil {
+				go fn()
+			} else {
+				t.openResultWindowAsync(t.service.LastResult())
+			}
 		}
 		return 0
 	case wmCommand:

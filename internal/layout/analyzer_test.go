@@ -33,17 +33,24 @@ func TestAnalyzer_HeadingAndParagraphs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Process failed: %v", err)
 	}
-	if len(doc.Elements) != 3 {
-		t.Fatalf("expected 3 elements (heading + 2 paragraphs), got %d: %+v", len(doc.Elements), doc.Elements)
+	if len(doc.Elements) != 1 || doc.Elements[0].Type != models.ElementSection {
+		t.Fatalf("expected 1 top-level section node, got %d: %+v", len(doc.Elements), doc.Elements)
 	}
-	if doc.Elements[0].Type != models.ElementHeading || doc.Elements[0].GetMetaInt("level") < 1 {
-		t.Fatalf("expected heading with level, got %+v", doc.Elements[0])
+	sec := doc.Elements[0]
+	if len(sec.Children) != 3 {
+		t.Fatalf("expected 3 children inside section (heading + 2 paragraphs), got %d: %+v", len(sec.Children), sec.Children)
 	}
-	if doc.Elements[1].Type != models.ElementParagraph {
-		t.Fatalf("expected paragraph, got %s", doc.Elements[1].Type)
+	if sec.Children[0].Type != models.ElementHeading || sec.Children[0].GetMetaInt("level") < 1 {
+		t.Fatalf("expected heading with level, got %+v", sec.Children[0])
 	}
-	if doc.Elements[2].GetMetaString("section") != "Architecture Overview" {
-		t.Fatalf("expected section metadata, got %+v", doc.Elements[2].Metadata)
+	if sec.Children[1].Type != models.ElementParagraph {
+		t.Fatalf("expected paragraph, got %s", sec.Children[1].Type)
+	}
+	if sec.Children[2].GetMetaString("section") != "Architecture Overview" {
+		t.Fatalf("expected section metadata, got %+v", sec.Children[2].Metadata)
+	}
+	if doc.RawOCR == nil || len(doc.RawOCR.Lines) != 4 {
+		t.Fatalf("expected RawOCR preserved on document")
 	}
 }
 

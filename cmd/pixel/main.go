@@ -9,25 +9,47 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/yashrajsd/pissel/frontend"
 	"github.com/yashrajsd/pissel/internal/app"
+	"github.com/yashrajsd/pissel/internal/mcp"
+	"github.com/yashrajsd/pissel/internal/ui"
 )
 
 func main() {
 	var (
-		configPath = flag.String("config", "", "Path to config.json (defaults to user config dir)")
-		showVer    = flag.Bool("version", false, "Print version and exit")
-		inputPath  = flag.String("input", "", "Process an image file headlessly instead of launching tray")
-		outPath    = flag.String("out", "", "Optional output file path when using -input")
-		formatFlag = flag.String("format", "", "Override export format: markdown or json")
-		devFlag    = flag.Bool("dev", false, "Enable developer mode for this run")
-		hotkeyFlag = flag.String("hotkey", "", "Override global shortcut (e.g. Ctrl+Shift+X)")
-		showResult = flag.Bool("result-window", false, "Open preview window automatically after capture")
-		copyFlag   = flag.Bool("copy", false, "Copy result to clipboard when using -input")
+		configPath  = flag.String("config", "", "Path to config.json (defaults to user config dir)")
+		showVer     = flag.Bool("version", false, "Print version and exit")
+		inputPath   = flag.String("input", "", "Process an image file headlessly instead of launching desktop app")
+		outPath     = flag.String("out", "", "Optional output file path when using -input")
+		formatFlag  = flag.String("format", "", "Override export format: markdown or json")
+		devFlag     = flag.Bool("dev", false, "Enable developer mode for this run")
+		hotkeyFlag  = flag.String("hotkey", "", "Override global shortcut (e.g. Ctrl+Shift+X)")
+		showResult  = flag.Bool("result-window", false, "Open quick preview window automatically after capture")
+		copyFlag    = flag.Bool("copy", false, "Copy result to clipboard when using -input")
+		minimized   = flag.Bool("tray", false, "Start minimized in the Windows system tray without opening the main window")
+		mcpStdio    = flag.Bool("mcp-stdio", false, "Run stdio-to-localhost MCP bridge adapter for stdio-only clients")
+		mcpEndpoint = flag.String("mcp-endpoint", "", "Target localhost MCP endpoint for -mcp-stdio")
 	)
 	flag.Parse()
 
 	if *showVer {
 		fmt.Printf("Pixel to Structure v%s\n", app.Version)
+		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Stdio MCP bridge adapter for stdio-only clients (connects to the running app's localhost server).
+	if *mcpStdio {
+		endpoint := *mcpEndpoint
+		if endpoint == "" {
+			endpoint = fmt.Sprintf("http://127.0.0.1:%d/mcp", mcp.DefaultPort)
+		}
+		if err := mcp.RunStdioBridge(ctx, endpoint, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "mcp stdio bridge error: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -60,9 +82,11 @@ func main() {
 
 	logger := app.NewLogger(cfg.LogLevel, os.Stderr)
 	svc := app.NewService(cfg, path, logger)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	defer func() {
+		if err := svc.Close(); err != nil {
+			logger.Warn("OCR engine shutdown error", "err", err)
+		}
+	}()
 
 	// Headless single-image mode (useful for CLI pipelines, scripts, and verification).
 	if *inputPath != "" {
@@ -96,15 +120,65 @@ func main() {
 		return
 	}
 
-	logger.Info("starting Pixel to Structure tray",
+	// Start the embedded desktop UI server (localhost-only, token-protected).
+	uiSrv := ui.NewServer(svc, frontend.FS(), logger)
+	uiURL, err := uiSrv.Start(ctx)
+	if err != nil {
+		logger.Error("failed to start desktop UI server", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := uiSrv.Stop(context.Background()); err != nil {
+			logger.Warn("UI server shutdown error", "err", err)
+		}
+	}()
+
+	// Desktop only: hide the Python import and model load behind UI startup.
+	warmCtx, cancelWarm := context.WithCancel(ctx)
+	warmDone := make(chan struct{})
+	go func() {
+		defer close(warmDone)
+		if err := svc.OCRManager().WarmPaddle(warmCtx); err != nil && warmCtx.Err() == nil {
+			logger.Warn("OCR preload failed; will retry on capture", "err", err)
+		} else if warmCtx.Err() == nil && svc.OCRManager().ActiveID() == "paddle_ocr" {
+			svc.Broadcast(app.ServiceEvent{Type: "ocr_engines_updated", Payload: map[string]any{"engines": svc.OCRManager().ListEngines()}})
+		}
+	}()
+	defer func() { cancelWarm(); <-warmDone }()
+
+	// Auto-start MCP server only if the user previously enabled AI Integration.
+	if cfg.MCP.Enabled || cfg.MCP.AutoStart {
+		if err := svc.MCP().Start(ctx); err != nil {
+			logger.Warn("failed to auto-start MCP server", "err", err)
+			svc.RecordActivity("error", "MCP auto-start failed: "+err.Error())
+		}
+	}
+	defer func() {
+		if err := svc.MCP().Stop(context.Background()); err != nil {
+			logger.Warn("MCP server shutdown error", "err", err)
+		}
+	}()
+
+	logger.Info("starting Pixel to Structure desktop",
 		"version", app.Version,
 		"hotkey", cfg.Hotkey,
 		"default_format", cfg.DefaultFormat,
 		"developer_mode", cfg.DeveloperMode,
-		"ai_enabled", cfg.AI.Enabled,
+		"mcp_enabled", cfg.MCP.Enabled,
 	)
 
+	openMainUI := func() {
+		if err := ui.OpenDesktopWindow(uiURL); err != nil {
+			logger.Warn("failed to open desktop window", "err", err)
+		}
+	}
+
+	if !*minimized {
+		go openMainUI()
+	}
+
 	tray := app.NewTrayApp(svc)
+	tray.SetOpenUIFunc(openMainUI)
 	if err := tray.Run(ctx); err != nil {
 		logger.Error("tray exited with error", "err", err)
 		os.Exit(1)

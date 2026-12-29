@@ -4,7 +4,9 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"sort"
+	"sync"
 
 	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/pkg/models"
@@ -42,12 +44,47 @@ func Preprocess(src image.Image, opts document.PreprocessOptions) PreprocessResu
 	if scale < 1.0 {
 		scale = 1.0
 	}
-	if opts.Auto && scale == 1.0 {
-		// Upscale small crops where OCR struggles with tiny glyph heights.
-		if origH < 80 || origW < 120 {
-			scale = 2.0
-		} else if origH < 160 && origW < 600 {
-			scale = 1.5
+	if opts.Auto {
+		height, background, ink := screenTextStats(cur)
+		if height > 0 {
+			if background < 96 {
+				// Normalize dark editor themes without discarding color contrast.
+				for i := 0; i < len(cur.Pix); i += 4 {
+					for c := 0; c < 3; c++ {
+						cur.Pix[i+c] = 255 - cur.Pix[i+c]
+					}
+				}
+				background, ink = 255-background, 255-ink
+				res.AppliedSteps = append(res.AppliedSteps, "invert_dark_background")
+			}
+			if span := background - ink; span >= 24 && span < 145 && (opts.Contrast == 0 || opts.Contrast == 1) {
+				// Stretch faint text relative to its background, preserving antialiasing.
+				gain := min(3.0, 190/float64(span))
+				var lut [256]byte
+				for i := range lut {
+					lut[i] = clampByte(245 + float64(i-background)*gain)
+				}
+				for i := 0; i < len(cur.Pix); i += 4 {
+					for c := 0; c < 3; c++ {
+						cur.Pix[i+c] = lut[cur.Pix[i+c]]
+					}
+				}
+				res.AppliedSteps = append(res.AppliedSteps, "text_contrast")
+			}
+		}
+		if scale == 1 {
+			switch {
+			case height > 0 && height <= 11:
+				scale = 2
+			case height > 0 && height <= 15:
+				scale = 1.5
+			case height == 0 && (origH < 80 || origW < 120):
+				scale = 2
+			case height == 0 && origH < 160 && origW < 600:
+				scale = 1.5
+			}
+			// Bound automatic work for high-resolution desktops. Never downscale.
+			scale = max(1.0, min(scale, math.Sqrt(4_000_000/float64(origW*origH)), 3200/float64(max(origW, origH))))
 		}
 	}
 	if opts.MinDimensionPx > 0 {
@@ -72,7 +109,10 @@ func Preprocess(src image.Image, opts document.PreprocessOptions) PreprocessResu
 		res.AppliedSteps = append(res.AppliedSteps, "grayscale")
 	}
 
-	if opts.Denoise {
+	if opts.Denoise && opts.Auto {
+		smoothFlatAreas(cur)
+		res.AppliedSteps = append(res.AppliedSteps, "edge_preserving_denoise")
+	} else if opts.Denoise {
 		cur = medianDenoise3x3(cur)
 		res.AppliedSteps = append(res.AppliedSteps, "denoise_median3x3")
 	}
@@ -158,7 +198,9 @@ func toNRGBA(src image.Image) *image.NRGBA {
 	if n, ok := src.(*image.NRGBA); ok && n.Rect.Min.X == 0 && n.Rect.Min.Y == 0 {
 		// Return a copy so preprocessing never mutates caller's image.
 		cp := image.NewNRGBA(n.Rect)
-		copy(cp.Pix, n.Pix)
+		for y := 0; y < n.Rect.Dy(); y++ {
+			copy(cp.Pix[y*cp.Stride:(y+1)*cp.Stride], n.Pix[y*n.Stride:y*n.Stride+cp.Stride])
+		}
 		return cp
 	}
 	b := src.Bounds()
@@ -207,29 +249,53 @@ func medianDenoise3x3(src *image.NRGBA) *image.NRGBA {
 	if w < 3 || h < 3 {
 		return dst
 	}
-	var rs, gs, bs [9]int
-	for y := 1; y < h-1; y++ {
-		for x := 1; x < w-1; x++ {
-			k := 0
-			for dy := -1; dy <= 1; dy++ {
-				for dx := -1; dx <= 1; dx++ {
-					off := (y+dy)*src.Stride + (x+dx)*4
-					rs[k] = int(src.Pix[off+0])
-					gs[k] = int(src.Pix[off+1])
-					bs[k] = int(src.Pix[off+2])
-					k++
+	filter := func(first, end int) {
+		var rs, gs, bs [9]int
+		for y := first; y < end; y++ {
+			for x := 1; x < w-1; x++ {
+				// Five identical pixels guarantee the same median in all channels.
+				center := y*src.Stride + x*4
+				pix := src.Pix
+				same := func(i int) bool {
+					return pix[i] == pix[center] && pix[i+1] == pix[center+1] && pix[i+2] == pix[center+2]
 				}
+				if same(center-4) && same(center+4) && same(center-src.Stride) && same(center+src.Stride) {
+					continue
+				}
+				k := 0
+				for dy := -1; dy <= 1; dy++ {
+					for dx := -1; dx <= 1; dx++ {
+						off := (y+dy)*src.Stride + (x+dx)*4
+						rs[k] = int(src.Pix[off+0])
+						gs[k] = int(src.Pix[off+1])
+						bs[k] = int(src.Pix[off+2])
+						k++
+					}
+				}
+				sort.Ints(rs[:])
+				sort.Ints(gs[:])
+				sort.Ints(bs[:])
+				off := y*dst.Stride + x*4
+				dst.Pix[off+0] = byte(rs[4])
+				dst.Pix[off+1] = byte(gs[4])
+				dst.Pix[off+2] = byte(bs[4])
+				dst.Pix[off+3] = src.Pix[off+3]
 			}
-			sort.Ints(rs[:])
-			sort.Ints(gs[:])
-			sort.Ints(bs[:])
-			off := y*dst.Stride + x*4
-			dst.Pix[off+0] = byte(rs[4])
-			dst.Pix[off+1] = byte(gs[4])
-			dst.Pix[off+2] = byte(bs[4])
-			dst.Pix[off+3] = src.Pix[off+3]
 		}
+
 	}
+	workers := min(runtime.GOMAXPROCS(0), 8, 1+w*h/(128*1024), h-2)
+	if workers == 1 {
+		filter(1, h-1)
+		return dst
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		first, end := 1+(h-2)*i/workers, 1+(h-2)*(i+1)/workers
+		wg.Add(1)
+		go func() { defer wg.Done(); filter(first, end) }()
+	}
+	wg.Wait()
 	return dst
 }
 
@@ -274,4 +340,96 @@ func clampByte(v float64) byte {
 		return 255
 	}
 	return byte(math.Round(v))
+}
+
+// Estimate text height from runs of rows containing several horizontal edges.
+// Short strips prevent unrelated columns and sidebars from merging every row.
+func screenTextStats(img *image.NRGBA) (height, background, ink int) {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	var heights [49]int
+	var levels [256]int
+	count := 0
+	for x0 := 0; x0 < w; x0 += 256 {
+		x1 := min(w, x0+256)
+		run := 0
+		for y := 0; y <= h; y++ {
+			edges := 0
+			if y < h {
+				prev := -1
+				for x := x0; x < x1; x++ {
+					i := y*img.Stride + 4*x
+					v := (int(img.Pix[i])*54 + int(img.Pix[i+1])*183 + int(img.Pix[i+2])*19) >> 8
+					levels[v]++
+					if prev >= 0 && (v-prev >= 18 || prev-v >= 18) {
+						edges++
+					}
+					prev = v
+				}
+			}
+			if edges >= 4 {
+				run++
+				continue
+			}
+			if run >= 5 && run < len(heights) {
+				heights[run]++
+				count++
+			}
+			run = 0
+		}
+	}
+	if count == 0 {
+		return 0, 0, 0
+	}
+	n := 0
+	for v, freq := range heights {
+		n += freq
+		if n*2 >= count {
+			height = v
+			break
+		}
+	}
+	// Only normalize tones on images with a dominant light or dark surface.
+	var low, high int
+	sum := 0
+	for v, freq := range levels {
+		sum += freq
+		if sum*500 < w*h {
+			low = v + 1
+		}
+		if sum*500 < w*h*499 {
+			high = v + 1
+		}
+		if sum*2 >= w*h && (sum-freq)*2 < w*h {
+			background = v
+		}
+	}
+	if levels[background] < w*h/4 {
+		return height, 255, 0
+	}
+	if background < 96 {
+		return height, background, high
+	}
+	if background >= 160 {
+		return height, background, low
+	}
+	return height, 255, 0
+}
+
+// Suppress small variations only in flat regions. Even a one-pixel feature
+// with a contrasting neighbor is copied unchanged, including decimal points.
+func smoothFlatAreas(img *image.NRGBA) {
+	src := append([]byte(nil), img.Pix...)
+	stride := img.Stride
+	for y := 1; y < img.Rect.Dy()-1; y++ {
+		for x := 1; x < img.Rect.Dx()-1; x++ {
+			i := y*stride + x*4
+			for c := i; c < i+3; c++ {
+				v := int(src[c])
+				a, b, d, e := int(src[c-4]), int(src[c+4]), int(src[c-stride]), int(src[c+stride])
+				if max(v, a, b, d, e)-min(v, a, b, d, e) <= 8 {
+					img.Pix[c] = byte((4*v + a + b + d + e + 4) / 8)
+				}
+			}
+		}
+	}
 }

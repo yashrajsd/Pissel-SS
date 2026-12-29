@@ -96,6 +96,20 @@ func tryBuildTable(rows []visualRow, medianH float64, nextID func() string) (*mo
 		return nil, false
 	}
 
+	// Guard against misclassifying two-column prose paragraphs as a 2-column table.
+	if numCols == 2 {
+		wordSum, cellCount := 0, 0
+		for _, r := range rows {
+			for _, seg := range r.Segments {
+				wordSum += len(strings.Fields(seg.Text))
+				cellCount++
+			}
+		}
+		if cellCount > 0 && float64(wordSum)/float64(cellCount) > 3.5 {
+			return nil, false
+		}
+	}
+
 	// Assign each segment in each row to its closest column cluster.
 	grid := make([][]models.TableCell, len(rows))
 	filled := 0
