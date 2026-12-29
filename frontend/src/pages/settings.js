@@ -67,8 +67,12 @@ export function renderSettings(container, ctx) {
           <div class="section-heading"><span>&#10022; Screen Explain</span><kbd>Ctrl + Shift + Q</kbd></div>
           <div class="setting-row">
             <div><div class="setting-title">Explain a selection on screen</div>
-            <div class="setting-desc">Screen Explain sends your selection to this provider. Cloud usage may cost money.</div></div>
+            <div class="setting-desc">Screen Explain and Debug mode send the selected image to this provider. Cloud requests may cost money.</div></div>
             <label class="switch"><input aria-label="Enable Screen Explain" type="checkbox" name="explain_enabled" ${explain.enabled ? "checked" : ""} /><span class="switch-track"></span></label>
+          </div>
+          <div class="setting-row debug-help">
+            <div><div class="setting-title">Debug an error</div><div class="setting-desc">Select a stack trace for a diagnosis, suggested fix and prompt for Cursor or Codex. Exclude secrets from the image.</div></div>
+            <kbd>Ctrl + Alt + Shift + D</kbd>
           </div>
           <div class="setting-row">
             <label for="vision-provider" class="setting-title">Vision provider</label>

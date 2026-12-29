@@ -1,4 +1,4 @@
-package ui
+package handoff
 
 import (
 	"fmt"
@@ -18,7 +18,7 @@ var (
 	windowAttribute = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
 	enumCallback    = syscall.NewCallback(collectDestination)
 	enumMu          sync.Mutex
-	enumerated      []destination
+	enumerated      []Destination
 )
 
 // EnumWindows invokes this callback synchronously while enumMu is held.
@@ -47,24 +47,24 @@ func collectDestination(hwnd, shell uintptr) uintptr {
 	}
 	var pid uint32
 	windowProcess.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	enumerated = append(enumerated, destination{ID: fmt.Sprintf("%x-%x", pid, hwnd), Title: syscall.UTF16ToString(buf[:]), handle: hwnd})
+	enumerated = append(enumerated, Destination{Assistant: assistantFor(processName(pid)), pid: pid, ID: fmt.Sprintf("%x-%x", pid, hwnd), Title: syscall.UTF16ToString(buf[:]), handle: hwnd})
 	return 1
 }
 
-func destinations() []destination {
+func List() []Destination {
 	enumMu.Lock()
 	defer enumMu.Unlock()
 	shell, _, _ := desktop.NewProc("GetShellWindow").Call()
-	enumerated = []destination{}
+	enumerated = []Destination{}
 	enumWindows.Call(enumCallback, shell)
 	result := enumerated
 	enumerated = nil
 	return result
 }
 
-func activateDestination(id string) bool {
+func Activate(id string) bool {
 	// Resolve against the current desktop. Never execute user-supplied paths.
-	for _, d := range destinations() {
+	for _, d := range List() {
 		if d.ID != id {
 			continue
 		}

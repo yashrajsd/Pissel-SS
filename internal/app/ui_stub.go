@@ -24,3 +24,5 @@ func (*TrayApp) Notify(string, string)     {}
 func ShowResultWindow(context.Context, *Service, *CaptureRecord, func()) error {
 	return errUIUnsupported
 }
+
+func (*TrayApp) RequestDebug() bool { return false }

@@ -7,7 +7,7 @@ const formats = [clipboard, ...["Markdown", "Plain text", "JSON"].map((title, i)
 }))];
 const windowsIcon = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M2 7H18"/></svg>';
 
-function selectDestination(state, update) {
+export function selectDestination(state, update, chatOnly = false) {
   const dialog = document.createElement("dialog");
   dialog.className = "destination-picker";
   dialog.setAttribute("aria-label", "Choose destination");
@@ -15,6 +15,10 @@ function selectDestination(state, update) {
     <div class="picker-head"><input type="search" placeholder="Find a window or format" aria-label="Search destinations" autofocus><button class="btn btn-sm" type="button">Esc</button></div>
     <div class="picker-options"></div>
     <footer>Window actions copy the context and switch apps. Paste when ready.</footer>`;
+  if (chatOnly) {
+    dialog.querySelector("input").placeholder = "Search coding assistant windows";
+    dialog.querySelector("footer").textContent = "Select a window with one visible chat. Send uses the active conversation in that window.";
+  }
   document.body.append(dialog);
   const search = dialog.querySelector("input");
   const list = dialog.querySelector(".picker-options");
@@ -22,8 +26,9 @@ function selectDestination(state, update) {
   function paint() {
     const query = search.value.trim().toLowerCase();
     list.replaceChildren();
-    for (const [name, group] of [["Clipboard", formats], ["Open windows", windows]]) {
-      const matches = group.filter(item => item.title.toLowerCase().includes(query));
+    const groups = chatOnly ? [["Assistant windows", windows]] : [["Clipboard", formats], ["Open windows", windows]];
+    for (const [name, group] of groups) {
+      const matches = group.filter(item => [item.assistant, item.title].join(" ").toLowerCase().includes(query));
       if (name === "Clipboard" && !matches.length) continue;
       const heading = document.createElement("h3");
       heading.textContent = name;
@@ -32,8 +37,17 @@ function selectDestination(state, update) {
         const button = document.createElement("button");
         button.type = "button";
         const active = item.kind === state.destination?.kind && item.id === state.destination?.id;
-        button.innerHTML = `${item.id ? windowsIcon : icons.copy}<span>${escapeHTML(item.title)}</span>${active ? icons.check : ""}`;
-        button.addEventListener("click", () => {
+        button.innerHTML = `${item.id ? windowsIcon : icons.copy}<span>${escapeHTML(item.assistant ? item.assistant + " / " + item.title : item.title)}</span>${active ? icons.check : ""}`;
+        button.addEventListener("click", async () => {
+          if (dialog.dataset.pending) return;
+          dialog.dataset.pending = "true";
+          try {
+            await api.selectChat(item.assistant ? item : {});
+          } catch (err) {
+            delete dialog.dataset.pending;
+            dialog.querySelector("footer").textContent = err.message;
+            return;
+          }
           state.destination = item;
           update();
           dialog.close();
@@ -62,8 +76,8 @@ function selectDestination(state, update) {
   paint();
   dialog.showModal();
   api.destinations().then(items => {
-    windows = items.filter(item => item.title !== document.title).map(item => ({ ...item, kind: "window", action: "Copy & switch" }));
-    message = "";
+    windows = items.filter(item => item.title !== document.title && (!chatOnly || item.assistant)).map(item => ({ ...item, kind: "window", action: "Copy & switch" }));
+    message = chatOnly && !windows.length ? "Open Cursor, Codex, Copilot in VS Code, or Antigravity, then reopen this picker." : "";
   }).catch(() => { message = "Could not list windows. Reopen to retry."; }).finally(() => {
     if (dialog.open && document.activeElement === search) paint();
     else if (dialog.open) {
@@ -91,6 +105,7 @@ export function bindRoute(container, state, capture) {
     send.title = capture ? item.id ? "Copy for AI, then switch to this window" : "Copy the selected capture" : "Capture a region first";
   }
   update();
+  row.addEventListener("destination-change", update);
   pick.onclick = () => selectDestination(state, update);
   send.onclick = async () => {
     if (!capture || state.routing) return;

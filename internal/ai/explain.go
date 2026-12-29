@@ -39,16 +39,23 @@ func (c ExplainConfig) Validate() error {
 }
 
 func (c ExplainConfig) Explain(ctx context.Context, img image.Image, key string) (string, error) {
-	if !c.Enabled {
-		return "", ErrConsentRequired
-	}
-	if err := c.Validate(); err != nil {
+	if err := c.checkAccess(key); err != nil {
 		return "", err
 	}
-	if c.Provider != "ollama" && key == "" {
-		return "", errors.New("save a provider API key in Settings")
-	}
 	return c.request(ctx, visionClient, img, key)
+}
+
+func (c ExplainConfig) checkAccess(key string) error {
+	if !c.Enabled {
+		return ErrConsentRequired
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.Provider != "ollama" && key == "" {
+		return errors.New("save a provider API key in Settings")
+	}
+	return nil
 }
 
 func (c ExplainConfig) request(ctx context.Context, client *http.Client, img image.Image, key string) (string, error) {

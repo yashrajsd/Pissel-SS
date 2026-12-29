@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -183,5 +184,35 @@ func TestCaptureThumbnail(t *testing.T) {
 	}
 	if r, _, _, _ := thumb.At(0, 0).RGBA(); r != 65535 {
 		t.Fatal("missing image origin")
+	}
+}
+
+func TestDebugCaptureRequiresConsent(t *testing.T) {
+	cfg := app.DefaultConfig()
+	cfg.Explain.Enabled = false
+	svc := app.NewService(cfg, "", nil)
+	srv := NewServer(svc, nil, nil)
+	calls := 0
+	srv.SetDebugHandler(func() bool { calls++; return true })
+	check := func(token string, want int) {
+		req := httptest.NewRequest("POST", "/api/debug", nil)
+		req.Header.Set("X-Pixel-Token", token)
+		reply := httptest.NewRecorder()
+		srv.handleAPI(reply, req)
+		if reply.Code != want {
+			t.Fatal(reply.Code)
+		}
+	}
+	check("", 401)
+	check(srv.Token(), 403)
+	cfg.Explain.Enabled = true
+	cfg.Explain.Model = "test"
+	cfg.Explain.Provider = "ollama"
+	if err := svc.UpdateConfig(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	check(srv.Token(), 202)
+	if calls != 1 {
+		t.Fatal(calls)
 	}
 }

@@ -1,4 +1,5 @@
 import { escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
+import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
 
@@ -45,9 +46,15 @@ export function renderDashboard(container, { state, actions }) {
           <div class="capture-tools">
             <h2>Screen to text</h2>
             <p>Select an area to extract text, code or tables.</p>
+          <div class="debug-actions">
           <button class="btn btn-primary" id="dash-capture-btn" type="button" ${busy ? "disabled" : ""}>
             ${icons.capture} ${busy ? status === "processing" ? "Reading text…" : "Selecting…" : "Capture region"} <span class="shortcut">${hotkey}</span>
           </button>
+          <button class="btn debug-trigger" type="button" title="Debug an error or stack trace (Ctrl+Alt+Shift+D)" ${busy ? "disabled" : ""}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="7" width="12" height="14" rx="6"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 6l4 4m10 0 4-4M2 14h4m12 0h4M3 21l4-3m10 0 4 3M12 14v7"/></svg>
+            Debug error
+          </button>
+          </div>
           <button class="explain-shortcut" title="Screen Explain settings">${icons.spark} ${config.explain?.enabled ? "Screen Explain · Ctrl + Shift + Q" : "Set up Screen Explain"}</button>
           </div>
           <div class="capture-visual" aria-hidden="true">
@@ -112,6 +119,7 @@ export function renderDashboard(container, { state, actions }) {
       </details>
     </div>`;
   const click = (selector, fn) => container.querySelector(selector)?.addEventListener("click", fn);
+  click(".debug-trigger", () => startDebug(state, actions));
   click("#dash-capture-btn", () => actions.triggerCapture());
   click(".explain-shortcut", () => actions.showExplainSettings(false));
   click("#copy-preview", () => actions.copyCapture(current.id, "text"));

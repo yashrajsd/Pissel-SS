@@ -1,4 +1,4 @@
-package ui
+package handoff
 
 import (
 	"os"
@@ -22,7 +22,7 @@ func TestWindowPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := func() string {
-		for _, target := range destinations() {
+		for _, target := range List() {
 			if target.handle == hwnd && target.Title == "Pixel synthetic picker test" {
 				return target.ID
 			}
@@ -33,7 +33,7 @@ func TestWindowPicker(t *testing.T) {
 	if id == "" {
 		t.Fatal("missing test window")
 	}
-	if activateDestination(id) {
+	if Activate(id) {
 		t.Fatal("activated a closed window")
 	}
 }

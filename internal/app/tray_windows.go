@@ -74,6 +74,8 @@ const (
 
 	trayHotkeyID    = 101
 	explainHotkeyID = 102
+	debugHotkeyID   = 103
+	menuDebug       = 1012
 	wmExplainConfig = 0x8000 + 43
 	menuExplain     = 1011
 
@@ -151,6 +153,7 @@ type TrayApp struct {
 	service           *Service
 	explainMu         sync.Mutex
 	explainRegistered bool
+	debugRegistered   bool
 	mu                sync.Mutex
 	hwnd              uintptr
 	hIcon             uintptr
@@ -238,7 +241,10 @@ func (t *TrayApp) Run(ctx context.Context) error {
 	if hwnd == 0 {
 		return fmt.Errorf("CreateWindowExW tray failed: %w", err)
 	}
+	t.mu.Lock()
 	t.hwnd = hwnd
+	t.mu.Unlock()
+	defer func() { t.mu.Lock(); t.hwnd = 0; t.mu.Unlock() }()
 
 	t.hIcon = createAppIcon()
 	if t.hIcon != 0 {
@@ -276,6 +282,7 @@ func (t *TrayApp) Run(ctx context.Context) error {
 	defer unsubscribe()
 	t.syncExplainShortcut(hwnd)
 	defer procUnregisterHotKey.Call(hwnd, explainHotkeyID)
+	defer procUnregisterHotKey.Call(hwnd, debugHotkeyID)
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -382,6 +389,7 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 	if t.openUI != nil {
 		appendMenuItem(menu, mfString, menuOpenUI, "Open Pixel → Structure")
 	}
+	appendMenuItem(menu, mfString, menuDebug, "Debug error (Ctrl+Alt+Shift+D)")
 	appendMenuItem(menu, mfString, menuExplain, "Explain selection (Ctrl+Shift+Q)")
 	appendMenuItem(menu, mfString, menuCapture, "Capture Region ("+cfg.Hotkey+")")
 	appendMenuItem(menu, mfString, menuShowResult, "Show Last Result (Quick)")
@@ -443,8 +451,10 @@ func (t *TrayApp) handleCommand(cmd int) {
 		if fn != nil {
 			go fn()
 		}
+	case menuDebug:
+		t.startExplainAsync(true)
 	case menuExplain:
-		t.startExplainAsync()
+		t.startExplainAsync(false)
 	case menuCapture:
 		t.startCaptureAsync()
 	case menuShowResult:
@@ -517,8 +527,12 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		t.syncExplainShortcut(hwnd)
 		return 0
 	case wmHotkey:
+		if wParam == debugHotkeyID {
+			t.startExplainAsync(true)
+			return 0
+		}
 		if wParam == explainHotkeyID {
-			t.startExplainAsync()
+			t.startExplainAsync(false)
 			return 0
 		}
 		if wParam == trayHotkeyID {

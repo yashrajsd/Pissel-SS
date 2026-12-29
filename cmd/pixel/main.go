@@ -122,6 +122,8 @@ func main() {
 
 	// Start the embedded desktop UI server (localhost-only, token-protected).
 	uiSrv := ui.NewServer(svc, frontend.FS(), logger)
+	tray := app.NewTrayApp(svc)
+	uiSrv.SetDebugHandler(tray.RequestDebug)
 	uiURL, err := uiSrv.Start(ctx)
 	if err != nil {
 		logger.Error("failed to start desktop UI server", "err", err)
@@ -177,7 +179,6 @@ func main() {
 		go openMainUI()
 	}
 
-	tray := app.NewTrayApp(svc)
 	tray.SetOpenUIFunc(openMainUI)
 	if err := tray.Run(ctx); err != nil {
 		logger.Error("tray exited with error", "err", err)

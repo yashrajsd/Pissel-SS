@@ -1,3 +1,4 @@
+import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
 import { escapeHTML, icons } from "../components/ui.js";
@@ -54,6 +55,7 @@ export function renderViewer(container, ctx) {
           <select aria-label="Capture history" class="select history-picker" id="session-select">
             ${history.map((h,i) => `<option value="${escapeHTML(h.id)}" ${cap.id===h.id?"selected":""}>${escapeHTML((h.plain_text || h.markdown || "").trim().split(/\r?\n/)[0].slice(0,48) || "Capture " + (history.length-i))}</option>`).join("")}
           </select>
+          <button class="btn btn-sm" id="debug-existing" type="button">${icons.spark} Debug capture</button>
           <button class="btn btn-sm" id="viewer-capture-new" type="button">${icons.capture} New Capture</button>
         </div>
       </div>
@@ -109,6 +111,7 @@ export function renderViewer(container, ctx) {
     btn.addEventListener("click", () => actions.setViewerTab(btn.dataset.tab));
   });
   bindRoute(container, state, cap);
+  container.querySelector("#debug-existing").onclick = () => startDebug(state, actions, cap);
   container.querySelector("#session-select").onchange = e => actions.openCapture(e.target.value);
   container.querySelector("#viewer-capture-new").onclick = () => actions.triggerCapture();
   const inspect = container.querySelector("#inspect-nodes");

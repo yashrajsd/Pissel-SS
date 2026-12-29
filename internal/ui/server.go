@@ -22,17 +22,12 @@ import (
 	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/app"
 	"github.com/yashrajsd/pissel/internal/document"
+	"github.com/yashrajsd/pissel/internal/handoff"
 	"github.com/yashrajsd/pissel/internal/integration"
 	"github.com/yashrajsd/pissel/internal/mcp"
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
 )
-
-type destination struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	handle uintptr
-}
 
 type pendingApproval struct {
 	req mcp.ApprovalRequest
@@ -42,10 +37,11 @@ type pendingApproval struct {
 // Server serves the embedded light-themed Pixel -> Structure desktop frontend
 // and exposes a localhost-only token-protected REST + SSE API backed by app.Service.
 type Server struct {
-	svc        *app.Service
-	frontendFS fs.FS
-	logger     *slog.Logger
-	token      string
+	svc          *app.Service
+	frontendFS   fs.FS
+	logger       *slog.Logger
+	token        string
+	requestDebug func() bool
 
 	mu         sync.Mutex
 	httpServer *http.Server
@@ -74,6 +70,9 @@ func NewServer(svc *app.Service, frontendFS fs.FS, logger *slog.Logger) *Server 
 	svc.MCP().SetApprovalHandler(s.requestApproval)
 	return s
 }
+
+// SetDebugHandler connects the authenticated UI to the tray before Start.
+func (s *Server) SetDebugHandler(fn func() bool) { s.requestDebug = fn }
 
 // URL returns the authenticated localhost URL to open in the desktop app window.
 func (s *Server) URL() string {
@@ -219,10 +218,39 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/destinations" && r.Method == http.MethodGet:
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, destinations())
+		writeJSON(w, http.StatusOK, handoff.List())
+	case path == "/destinations/chat" && r.Method == http.MethodGet:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, s.svc.Chat.Selected())
+	case (path == "/destinations/chat" || path == "/destinations/send") && r.Method == http.MethodPost:
+		w.Header().Set("Cache-Control", "no-store")
+		var in struct {
+			Target handoff.Destination
+			Prompt string
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in) != nil {
+			writeJSON(w, 400, map[string]string{"error": "Invalid handoff."})
+			return
+		}
+		if path == "/destinations/chat" {
+			if err := s.svc.Chat.Select(in.Target); err != nil {
+				writeJSON(w, 409, map[string]string{"error": err.Error()})
+				return
+			}
+		} else {
+			if !s.svc.Config().Explain.Enabled {
+				writeJSON(w, 403, map[string]string{"error": "Enable Screen Explain first."})
+				return
+			}
+			if err := s.svc.Chat.Send(r.Context(), in.Target, in.Prompt); err != nil {
+				writeJSON(w, 409, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	case path == "/destinations/activate" && r.Method == http.MethodPost:
 		var target struct{ ID string }
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&target); err != nil || target.ID == "" || !activateDestination(target.ID) {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&target); err != nil || target.ID == "" || !handoff.Activate(target.ID) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "Could not focus the window. Switch to it manually or choose another window."})
 			return
 		}
@@ -231,6 +259,16 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleState(w)
 	case path == "/events" && r.Method == http.MethodGet:
 		s.handleEvents(w, r)
+	case path == "/debug" && r.Method == http.MethodPost:
+		if !s.svc.Config().Explain.Enabled {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Enable Screen Explain in Settings first."})
+			return
+		}
+		if s.requestDebug == nil || !s.requestDebug() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The tray is not ready. Try again shortly."})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 	case path == "/capture" && r.Method == http.MethodPost:
 		s.handleTriggerCapture(w, r)
 	case strings.HasPrefix(path, "/captures/"):
@@ -476,6 +514,25 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 		}
 		s.svc.RecordActivity("capture", fmt.Sprintf("Saved %s to %s", format, outPath))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": outPath})
+	case action == "debug" && r.Method == http.MethodPost:
+		w.Header().Set("Cache-Control", "no-store")
+		cfg := s.svc.Config().Explain
+		var consent struct{ Provider, Model string }
+		if !cfg.Enabled || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&consent) != nil || consent.Provider != cfg.Provider || consent.Model != cfg.Model {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Check Screen Explain settings and confirm the current provider."})
+			return
+		}
+		key, err := ai.VisionKey(cfg.Provider)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		report, err := cfg.Debug(r.Context(), rec.Image, key)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"report": report, "prompt": ai.DebugPrompt(report)})
 	case action == "send-to-ai" && r.Method == http.MethodPost:
 		// Copies structured context cleanly for immediate paste while noting live MCP availability.
 		prompt := fmt.Sprintf("# Context from Pixel to Structure (%dx%d px)\n\n%s", rec.Document.Width, rec.Document.Height, rec.Markdown)

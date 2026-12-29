@@ -20,6 +20,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/clipboard"
 	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/internal/export"
+	"github.com/yashrajsd/pissel/internal/handoff"
 	"github.com/yashrajsd/pissel/internal/integration"
 	"github.com/yashrajsd/pissel/internal/layout"
 	"github.com/yashrajsd/pissel/internal/mcp"
@@ -65,6 +66,7 @@ type Notifier interface {
 // Service coordinates capture, OCR pipeline, export, clipboard, MCP server,
 // IDE integrations, history, notifications, and config.
 type Service struct {
+	Chat         handoff.Router
 	mu           sync.RWMutex
 	cfg          Config
 	cfgPath      string

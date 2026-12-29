@@ -9,6 +9,3 @@ func OpenDesktopWindow(string) error {
 }
 
 func showSaveDialog(string, string, string) string { return "" }
-
-func destinations() []destination     { return []destination{} }
-func activateDestination(string) bool { return false }
