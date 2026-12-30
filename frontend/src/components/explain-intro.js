@@ -1,4 +1,5 @@
-export function showExplainIntro(onSetup) {
+import { escapeHTML } from "./ui.js";
+export function showExplainIntro(onSetup, shortcut = "Ctrl+Shift+Q") {
   const dialog = document.createElement("dialog");
   dialog.className = "explain-intro";
   dialog.setAttribute("aria-labelledby", "explain-title");
@@ -25,7 +26,7 @@ export function showExplainIntro(onSetup) {
       </div>
       <div class="intro-body">
         <h2 id="explain-title">Turn on Screen Explain?</h2>
-        <p id="explain-description">Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Q</kbd> and select anything on screen. Get an AI explanation right beside it.</p>
+        <p id="explain-description">Press ${shortcut.split("+").map(k=>"<kbd>"+escapeHTML(k)+"</kbd>").join(" + ")} and select anything on screen. Get an AI explanation right beside it.</p>
         <p class="intro-privacy">Choose a local model or a cloud provider. Only the area you select with this shortcut goes to that model. You can change this later in Settings.</p>
         <div class="intro-actions">
           <button class="btn" value="skip">Not now</button>

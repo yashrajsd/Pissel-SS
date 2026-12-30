@@ -1,7 +1,8 @@
+import { bindSpeech } from "../components/speech.js";
 import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
-import { escapeHTML, icons } from "../components/ui.js";
+import { escapeHTML, icons, showToast } from "../components/ui.js";
 
 export function renderViewer(container, ctx) {
   const { state, actions } = ctx;
@@ -55,6 +56,7 @@ export function renderViewer(container, ctx) {
           <select aria-label="Capture history" class="select history-picker" id="session-select">
             ${history.map((h,i) => `<option value="${escapeHTML(h.id)}" ${cap.id===h.id?"selected":""}>${escapeHTML((h.plain_text || h.markdown || "").trim().split(/\r?\n/)[0].slice(0,48) || "Capture " + (history.length-i))}</option>`).join("")}
           </select>
+          <button class="btn btn-sm" id="note-existing" type="button">Add to notebook</button>
           <button class="btn btn-sm" id="debug-existing" type="button">${icons.spark} Debug capture</button>
           <button class="btn btn-sm" id="viewer-capture-new" type="button">${icons.capture} New Capture</button>
         </div>
@@ -79,7 +81,7 @@ export function renderViewer(container, ctx) {
           </div>
 
           <div class="card">
-            <div class="section-heading"><span>Copy or save</span></div>
+            <div class="section-heading"><span>Copy or save</span><button class="btn btn-sm" type="button" id="listen-result">Listen</button></div>
             <div class="btn-row">
               <button class="btn btn-sm" id="act-copy-md" type="button">${icons.copy} Markdown</button>
               <button class="btn btn-sm" id="act-copy-json" type="button">${icons.copy} JSON</button>
@@ -110,7 +112,14 @@ export function renderViewer(container, ctx) {
   container.querySelectorAll("[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => actions.setViewerTab(btn.dataset.tab));
   });
+  bindSpeech(container.querySelector("#listen-result"),()=>({Text:cap.plain_text || cap.markdown}));
   bindRoute(container, state, cap);
+  container.querySelector("#note-existing").onclick = async () => {
+    try {
+      await api.notebooks("history",{capture: cap.id});
+      actions.navigate("notebooks");
+    } catch(err) { showToast(err.message,"error"); }
+  };
   container.querySelector("#debug-existing").onclick = () => startDebug(state, actions, cap);
   container.querySelector("#session-select").onchange = e => actions.openCapture(e.target.value);
   container.querySelector("#viewer-capture-new").onclick = () => actions.triggerCapture();

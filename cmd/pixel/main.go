@@ -33,7 +33,7 @@ func main() {
 	flag.Parse()
 
 	if *showVer {
-		fmt.Printf("Pixel to Structure v%s\n", app.Version)
+		fmt.Printf("Pissel v%s\n", app.Version)
 		return
 	}
 
@@ -123,7 +123,9 @@ func main() {
 	// Start the embedded desktop UI server (localhost-only, token-protected).
 	uiSrv := ui.NewServer(svc, frontend.FS(), logger)
 	tray := app.NewTrayApp(svc)
+	svc.WarmSpeech()
 	uiSrv.SetDebugHandler(tray.RequestDebug)
+	uiSrv.SetTranslateHandler(tray.RequestTranslate)
 	uiURL, err := uiSrv.Start(ctx)
 	if err != nil {
 		logger.Error("failed to start desktop UI server", "err", err)
@@ -161,7 +163,7 @@ func main() {
 		}
 	}()
 
-	logger.Info("starting Pixel to Structure desktop",
+	logger.Info("starting Pissel desktop",
 		"version", app.Version,
 		"hotkey", cfg.Hotkey,
 		"default_format", cfg.DefaultFormat,
@@ -169,14 +171,14 @@ func main() {
 		"mcp_enabled", cfg.MCP.Enabled,
 	)
 
-	openMainUI := func() {
-		if err := ui.OpenDesktopWindow(uiURL); err != nil {
+	openMainUI := func(fragment string) {
+		if err := ui.OpenDesktopWindow(uiURL + fragment); err != nil {
 			logger.Warn("failed to open desktop window", "err", err)
 		}
 	}
 
 	if !*minimized {
-		go openMainUI()
+		go openMainUI("")
 	}
 
 	tray.SetOpenUIFunc(openMainUI)

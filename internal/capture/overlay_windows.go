@@ -396,7 +396,7 @@ func runSelectionOverlay(ctx context.Context, bounds models.BoundingBox, origBGR
 	if err != nil {
 		return models.BoundingBox{}, err
 	}
-	title, _ := makeUTF16Ptr("Pixel to Structure — Select Region")
+	title, _ := makeUTF16Ptr("Pissel — Select Region")
 	face, _ := makeUTF16Ptr("Segoe UI")
 
 	borderBrush, _, _ := procCreateSolidBrush.Call(0x00FFA800) // BGR for #00A8FF

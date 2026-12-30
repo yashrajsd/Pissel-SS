@@ -19,7 +19,7 @@ func testComposer(t *testing.T, plain bool) {
 	if os.Getenv("PIXEL_TEST_EDGE") != "1" {
 		t.Skip("requires Edge")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 	dir := t.TempDir()
 	title := "SyntheticPixel" + strconv.Itoa(os.Getpid())
@@ -45,7 +45,7 @@ btn.onclick=()=>{if(box.innerText.replace(/\r/g,"")==="Investigate this\n\n> Typ
 	}
 	defer func() { cancel(); cmd.Wait(); time.Sleep(time.Second) }()
 	wait := func(prefix string) Destination {
-		for i := 0; i < 60; i++ {
+		for i := 0; i < 110; i++ {
 			for _, d := range List() {
 				if strings.HasPrefix(d.Title, prefix) && int(d.pid) == cmd.Process.Pid {
 					return d

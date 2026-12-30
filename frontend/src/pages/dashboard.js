@@ -1,4 +1,5 @@
-import { escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
+import { bindSpeech } from "../components/speech.js";
+import { showToast, escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
 import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
@@ -29,6 +30,8 @@ export function renderDashboard(container, { state, actions }) {
   const status = state.ocr_status;
   const busy = ["capturing", "processing"].includes(status);
   const hotkey = (config.hotkey || "Ctrl+Shift+X").split("+").map(k => `<kbd>${esc(k)}</kbd>`).join("");
+  const offerGPU = state.speech_gpu_available && !config.speech_gpu && !state.hideSpeechGPU &&
+    (!config.speech_voice || config.speech_voice.startsWith("Kokoro "));
   const active = mcp.state === "running";
   const integrations = state.integrations || [];
   const title = c => (c.plain_text || c.markdown || "").trim().split(/\r?\n/)[0].slice(0, 90) || "Untitled capture";
@@ -41,6 +44,16 @@ export function renderDashboard(container, { state, actions }) {
         </button>
       </div>
       ${state.ocr_restore_warning ? '<button type="button" class="setup-note">Using Windows OCR · Set up PaddleOCR &rarr;</button>' : ""}
+      ${offerGPU ? `<aside class="voice-boost" aria-label="Speech acceleration">
+        <svg viewBox="0 0 48 48" aria-hidden="true" fill="currentColor">
+          <path d="M21 3C23 17 28 22 42 24C28 26 23 31 21 45C19 31 14 26 0 24C14 22 19 17 21 3Z"/>
+          <path class="voice-spark" d="M39 1Q40 8 47 9Q40 10 39 17Q38 10 31 9Q38 8 39 1Z"/>
+          <path class="voice-spark" d="M6 34Q7 39 12 40Q7 41 6 46Q5 41 0 40Q5 39 6 34Z"/>
+        </svg>
+        <div><strong>Speed up text-to-speech</strong><p>Use your GPU for faster Kokoro narration on longer reads.</p></div>
+        <button type="button" id="enable-speech-gpu">Enable GPU</button>
+        <button type="button" id="dismiss-speech-gpu" aria-label="Dismiss for this session" title="Dismiss for this session">&times;</button>
+      </aside>` : ""}
       <section class="capture-surface">
         <div class="capture-stage">
           <div class="capture-tools">
@@ -50,12 +63,18 @@ export function renderDashboard(container, { state, actions }) {
           <button class="btn btn-primary" id="dash-capture-btn" type="button" ${busy ? "disabled" : ""}>
             ${icons.capture} ${busy ? status === "processing" ? "Reading text…" : "Selecting…" : "Capture region"} <span class="shortcut">${hotkey}</span>
           </button>
-          <button class="btn debug-trigger" type="button" title="Debug an error or stack trace (Ctrl+Alt+Shift+D)" ${busy ? "disabled" : ""}>
+          <button class="btn debug-trigger" type="button" title="Debug an error or stack trace (${esc(config.debug_hotkey || "Ctrl+Alt+Shift+D")})" ${busy ? "disabled" : ""}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="7" width="12" height="14" rx="6"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 6l4 4m10 0 4-4M2 14h4m12 0h4M3 21l4-3m10 0 4 3M12 14v7"/></svg>
             Debug error
           </button>
           </div>
-          <button class="explain-shortcut" title="Screen Explain settings">${icons.spark} ${config.explain?.enabled ? "Screen Explain · Ctrl + Shift + Q" : "Set up Screen Explain"}</button>
+          <div class="screen-actions">
+          <button type="button" class="quiet-btn translate-trigger" title="Smart Screen Translator (${esc(config.translate_hotkey || "Ctrl+Alt+T")})" ${busy ? "disabled" : ""}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h12M8 2v3m3 0Q10 13 3 16m2-8q2 4 6 6m1 7 5-12 5 12m-8-4h6"/></svg>
+            Translate to ${esc(config.translate_language || "English")}
+          </button>
+          <button class="explain-shortcut" title="Screen Explain settings">${icons.spark} ${config.explain?.enabled ? "Screen Explain · " + esc((config.explain_hotkey || "Ctrl+Shift+Q").split("+").join(" + ")) : "Set up Screen Explain"}</button>
+          </div>
           </div>
           <div class="capture-visual" aria-hidden="true">
             ${artwork}
@@ -88,6 +107,7 @@ export function renderDashboard(container, { state, actions }) {
       <section class="text-peek">
         ${current ? `
           <div class="section-heading"><span>Text preview</span>
+            <button type="button" class="quiet-btn" id="listen-preview">Listen</button>
             <button type="button" class="quiet-btn" id="copy-preview" ${current.plain_text?.trim() ? "" : "disabled"}>${icons.copy} Copy text</button>
           </div>
           <pre>${esc((current.plain_text || "").trim() || "No text detected.")}</pre>` : `
@@ -119,9 +139,28 @@ export function renderDashboard(container, { state, actions }) {
       </details>
     </div>`;
   const click = (selector, fn) => container.querySelector(selector)?.addEventListener("click", fn);
+  click(".translate-trigger", async () => {
+    if (!config.explain?.enabled) return actions.showExplainSettings(true);
+    try { await api.startTranslate(); } catch (err) { showToast(err.message, "error"); }
+  });
+  click("#dismiss-speech-gpu",()=>{
+    state.hideSpeechGPU=true;
+    container.querySelector(".voice-boost")?.remove();
+  });
+  click("#enable-speech-gpu",async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try {
+      await api.speech({GPU:true});
+      state.config.speech_gpu=true;
+      button.closest(".voice-boost")?.remove();
+      showToast("GPU enabled for Kokoro. The first reading may take a few seconds to start.","success");
+    } catch(err) { showToast(err.message,"error"); button.disabled=false; }
+  });
   click(".debug-trigger", () => startDebug(state, actions));
   click("#dash-capture-btn", () => actions.triggerCapture());
   click(".explain-shortcut", () => actions.showExplainSettings(false));
+  bindSpeech(container.querySelector("#listen-preview"),()=>({Text:current.plain_text}));
   click("#copy-preview", () => actions.copyCapture(current.id, "text"));
   container.querySelectorAll(".preference-link").forEach(button => {
     button.onclick = () => {

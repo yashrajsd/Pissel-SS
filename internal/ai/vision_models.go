@@ -9,10 +9,12 @@ import (
 	"image/color"
 	"image/draw"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +27,13 @@ var visionClient = &http.Client{
 }
 
 type catalogModel struct {
+	Pricing       map[string]json.RawMessage `json:"pricing"`
+	ContextLength int                        `json:"context_length"`
+	RemoteHost    string                     `json:"remote_host"`
+	RemoteModel   string                     `json:"remote_model"`
+	Details       struct {
+		Size string `json:"parameter_size"`
+	} `json:"details"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Methods      []string `json:"supportedGenerationMethods"`
@@ -88,13 +97,66 @@ func catalogRequest(ctx context.Context, client *http.Client, provider, key, end
 	return nil
 }
 
-func VisionModels(ctx context.Context, provider, key string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	return listVisionModels(ctx, visionClient, provider, key)
+type ModelInfo struct {
+	Price   string `json:"price"`
+	Context int    `json:"context,omitempty"`
+	Size    string `json:"size,omitempty"`
 }
 
+// The Gemini catalog does not report the project's billing tier. Limit these
+// labels to documented model IDs (https://aistudio.google.com/docs/pricing).
+func modelPrice(provider, id string, m catalogModel) string {
+	switch provider {
+	case "openai":
+		return "paid"
+	case "ollama":
+		if m.RemoteHost != "" || m.RemoteModel != "" || strings.HasSuffix(id, ":cloud") || strings.HasSuffix(id, "-cloud") {
+			return "unknown"
+		}
+		return "local"
+	case "gemini":
+		switch id {
+		case "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.5-flash":
+			return "tier"
+		case "gemini-3.1-pro-preview":
+			return "paid"
+		}
+	case "openrouter":
+		for _, field := range []string{"prompt", "completion", "request", "image", "input_image", "image_token", "internal_reasoning"} {
+			raw, ok := m.Pricing[field]
+			if !ok {
+				continue
+			}
+			price, err := strconv.ParseFloat(strings.Trim(string(raw), "\""), 64)
+			if err != nil || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+				return "unknown"
+			}
+			if price > 0 {
+				return "paid"
+			}
+		}
+		if strings.HasSuffix(id, ":free") || id == "openrouter/free" || (m.Pricing["prompt"] != nil && m.Pricing["completion"] != nil) {
+			return "free"
+		}
+	}
+	return "unknown"
+}
+
+func VisionCatalog(ctx context.Context, provider, key string) ([]string, map[string]ModelInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	info := make(map[string]ModelInfo)
+	ids, err := catalogIDs(ctx, visionClient, provider, key, info)
+	return ids, info, err
+}
+func VisionModels(ctx context.Context, provider, key string) ([]string, error) {
+	ids, _, err := VisionCatalog(ctx, provider, key)
+	return ids, err
+}
 func listVisionModels(ctx context.Context, client *http.Client, provider, key string) ([]string, error) {
+	return catalogIDs(ctx, client, provider, key, nil)
+}
+func catalogIDs(ctx context.Context, client *http.Client, provider, key string, metadata map[string]ModelInfo) ([]string, error) {
 	if provider != "ollama" && key == "" {
 		return nil, errors.New("enter an API key")
 	}
@@ -158,6 +220,9 @@ func listVisionModels(ctx context.Context, client *http.Client, provider, key st
 			}
 			if id != "" && len(id) <= 180 && !strings.ContainsAny(id, "\r\n\x00") {
 				ids = append(ids, id)
+				if metadata != nil {
+					metadata[id] = ModelInfo{Price: modelPrice(provider, id, m), Context: m.ContextLength, Size: m.Details.Size}
+				}
 			}
 		}
 	}

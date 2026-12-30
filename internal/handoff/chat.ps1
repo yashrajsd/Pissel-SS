@@ -72,15 +72,18 @@ public static class ChatInput {
     if (!(Test-Window) -or ![ChatInput]::Active($hwnd)) {return 'inactive'}
     if (!$field.Current.HasKeyboardFocus) { $field.SetFocus(); Start-Sleep -Milliseconds 100 }
     if (!$field.Current.HasKeyboardFocus -or $value.Current.Value.Length -ne 0) {return 'input'}
-    $value.SetValue($payload.prompt.Substring(1))
+    $value.SetValue($payload.prompt)
     Start-Sleep -Milliseconds 120
-    # Place the caret at the beginning for both contenteditable and textareas.
+    # Replace the first character with itself so an interrupted operation
+    # still leaves the complete draft. Never submit a partial edit.
     $range = $field.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
     $range.MoveEndpointByRange([Windows.Automation.Text.TextPatternRangeEndpoint]::End,$range,[Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+    $null = $range.MoveEndpointByUnit([Windows.Automation.Text.TextPatternRangeEndpoint]::End,[Windows.Automation.Text.TextUnit]::Character,1)
     $range.Select()
     Start-Sleep -Milliseconds 80
-    if (!(Test-Window) -or (Read-Value $field) -cne $expected.Substring(1)) { return 'mismatch' }
-    if (!$field.Current.HasKeyboardFocus -or ![ChatInput]::Type($hwnd,[int]$payload.prompt[0])) {return 'focus'}
+    if (!(Test-Window) -or (Read-Value $field) -cne $expected) { return 'mismatch' }
+    for ($i=0; $i -lt 6 -and !$field.Current.HasKeyboardFocus; $i++) {Start-Sleep -Milliseconds 50}
+    if (!(Test-Window) -or (Read-Value $field) -cne $expected -or !$field.Current.HasKeyboardFocus -or ![ChatInput]::Type($hwnd,[int]$payload.prompt[0])) {return 'focus'}
 } else {
     $value.SetValue($payload.prompt)
 }

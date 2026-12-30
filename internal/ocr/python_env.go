@@ -15,7 +15,7 @@ import (
 )
 
 // PythonInstallation describes an existing Python executable detected on the user's machine.
-// Pixel to Structure NEVER downloads or installs Python automatically.
+// Pissel NEVER downloads or installs Python automatically.
 type PythonInstallation struct {
 	Path               string            `json:"path"`
 	Version            string            `json:"version"`

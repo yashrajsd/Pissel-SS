@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"image"
 	"net/http"
 	"regexp"
@@ -47,4 +48,20 @@ func DebugPrompt(report string) string {
 ` + quoted + `
 
 Trace the relevant call sites and confirm the cause against the actual code. If key evidence is missing, ask for the specific missing trace or reproduction steps before guessing. Otherwise, reproduce the failure, make the smallest fix that preserves existing behavior, and add a focused regression test. Do not silence errors, remove checks, or change unrelated code. Run relevant tests and summarize the root cause, changes, and actual results, noting anything unverified.`
+}
+
+// DebugText keeps OCR edits separate from the screenshot request path.
+func (c ExplainConfig) DebugText(ctx context.Context, text, key string) (string, error) {
+	if err := c.checkAccess(key); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("enter the error or stack trace first")
+	}
+	instruction := strings.Replace(debugInstruction, "looking at a developer's screenshot", "reading reviewed OCR text", 1)
+	report, err := c.chatRequest(ctx, visionClient, key, instruction+" Allow for OCR mistakes and do not assume access to the image.", text)
+	if err != nil {
+		return "", err
+	}
+	return debugSecrets.ReplaceAllString(strings.ReplaceAll(report, "\r\n", "\n"), "[redacted]"), nil
 }

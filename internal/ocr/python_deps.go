@@ -108,7 +108,7 @@ func BuildDependencyPlan(ctx context.Context, engineID EngineID, modelsDir, pref
 		SupportedPython: "Python 3.10–3.12 (64-bit)",
 		DetectedPythons: installs,
 		PythonDetected:  found,
-		InfoNotice:      "Requires Python 3.10–3.12 (64-bit). Pixel Structure will use your existing Python installation in an isolated venv. Python will not be downloaded automatically.",
+		InfoNotice:      "Requires Python 3.10–3.12 (64-bit). Pissel will use your existing Python installation in an isolated venv. Python will not be downloaded automatically.",
 	}
 	if found {
 		plan.SelectedPython = chosen.Path
@@ -201,7 +201,7 @@ func BuildDependencyPlan(ctx context.Context, engineID EngineID, modelsDir, pref
 
 	switch {
 	case !found:
-		plan.InstallBlockedReason = "No existing Python 3.10–3.12 (64-bit) installation detected. Install Python from python.org first — Pixel Structure will not download Python automatically."
+		plan.InstallBlockedReason = "No existing Python 3.10–3.12 (64-bit) installation detected. Install Python from python.org first — Pissel will not download Python automatically."
 	case !chosen.CompatiblePaddle:
 		plan.InstallBlockedReason = chosen.CompatibilityNotes
 	case !chosen.HasVenv && !plan.ReusingGlobalEnv && !plan.VenvExists:

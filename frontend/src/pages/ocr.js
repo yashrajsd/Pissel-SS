@@ -446,7 +446,7 @@ export function renderOCREngines(container, ctx) {
         ` : `
           <div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto">
             ${diagnostics.slice(0, 15).map((d) => `
-              <div style="padding:10px 12px;border:1px solid ${d.success ? "var(--border)" : "#fecaca"};border-radius:8px;background:${d.success ? "var(--bg-subtle)" : "#fef2f2"};font-size:12px">
+              <div style="padding:10px 12px;border:1px solid ${d.success ? "var(--border)" : "var(--danger-border)"};border-radius:8px;background:${d.success ? "var(--bg-subtle)" : "var(--danger-bg)"};font-size:12px">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px">
                   <strong>${escapeHTML(d.engine_id)}${d.model_id ? ` / ${escapeHTML(d.model_id)}` : ""} · ${escapeHTML(d.operation)}</strong>
                   <span class="badge ${d.success ? "success" : "danger"}">${d.success ? "OK" : "FAILED"}${d.init_duration_ms ? ` · init ${d.init_duration_ms} ms` : ""}${d.duration_ms ? ` · ${d.duration_ms} ms` : ""}</span>
@@ -594,7 +594,7 @@ export function renderOCREngines(container, ctx) {
 
 function renderTestCard(testRes) {
   return `
-    <div class="card" style="padding:10px 12px;margin-top:6px;background:${testRes.ok ? "var(--bg-subtle)" : "#fef2f2"};border-color:${testRes.ok ? "var(--border)" : "#fecaca"}">
+    <div class="card" style="padding:10px 12px;margin-top:6px;background:${testRes.ok ? "var(--bg-subtle)" : "var(--danger-bg)"};border-color:${testRes.ok ? "var(--border)" : "var(--danger-border)"}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;margin-bottom:4px">
         <strong>${testRes.ok ? "Inference Test Passed" : "Inference Test Failed"}</strong>
         <span class="badge ${testRes.ok ? "success" : "danger"}">${testRes.ok && testRes.result ? `${testRes.result.duration_ms} ms` : "Error"} · ${escapeHTML(testRes.timestamp || "")}</span>

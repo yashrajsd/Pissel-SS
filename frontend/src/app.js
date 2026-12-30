@@ -1,3 +1,4 @@
+import { renderNotebooks } from "./pages/notebooks.js";
 import { beforeRender } from "./components/motion.js";
 import { showExplainIntro } from "./components/explain-intro.js";
 import { api, subscribeEvents } from "./services/api.js";
@@ -37,13 +38,35 @@ const state = {
 
 const navItems = [
   { id: "dashboard", label: "Capture", icon: icons.capture },
+  { id: "notebooks", label: "Notebooks", icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18m3-13h5m-5 4h3"/></svg>` },
   { id: "viewer", label: "Results", icon: icons.doc },
   { id: "ocr", label: "OCR engines", icon: icons.spark },
   { id: "integrations", label: "Connections", icon: icons.plug },
   { id: "settings", label: "Settings", icon: icons.settings },
 ];
 
+const modePicker = document.getElementById("note-mode");
+function syncMode(mode) {
+  const options = [...modePicker.querySelectorAll("input")];
+  const index = Math.max(0, options.findIndex(el=>el.value===mode));
+  options[index].checked = true;
+  modePicker.style.setProperty("--position",index);
+  const hint = document.getElementById("study-style");
+  if (hint) hint.textContent = options[index].parentElement.title;
+}
+modePicker.addEventListener("change", async event=>{
+  const mode = event.target.value;
+  modePicker.disabled = true;
+  syncMode(mode);
+  try {
+    await api.notebooks("mode",{mode});
+    state.config.note_mode = mode;
+    showToast(event.target.parentElement.textContent.trim()+" selected for all notebooks","success");
+  } catch(err) {showToast(err.message,"error");}
+  finally {modePicker.disabled=false;syncMode(state.config.note_mode);}
+});
 function renderNav() {
+  syncMode(state.config.note_mode);
   const nav = document.getElementById("nav-list");
   nav.innerHTML = navItems.map((item) => {
     const badge = item.id === "viewer" && state.history.length ? `<span class="nav-badge">${state.history.length}</span>` : "";
@@ -55,6 +78,9 @@ function renderNav() {
       </button>
     `;
   }).join("");
+  nav.querySelector('[data-nav="viewer"]').after(
+    document.createElement("hr"), modePicker, document.createElement("hr")
+  );
   nav.querySelectorAll("[data-nav]").forEach((btn) => {
     btn.addEventListener("click", () => actions.navigate(btn.dataset.nav));
   });
@@ -81,6 +107,7 @@ function renderBanner() {
 }
 
 function renderPage() {
+  document.documentElement.dataset.theme = state.config?.theme === "light" ? "light" : "dark";
   document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
   const root = document.getElementById("page-root");
   const finish = beforeRender(root, state);
@@ -89,6 +116,7 @@ function renderPage() {
   const ctx = { state, actions };
   switch (state.page) {
     case "viewer": renderViewer(root, ctx); break;
+    case "notebooks": renderNotebooks(root,ctx);break;
     case "ocr": renderOCREngines(root, ctx); break;
     case "integrations": renderIntegrations(root, ctx); break;
     case "settings": renderSettings(root, ctx); break;
@@ -523,6 +551,7 @@ const actions = {
 async function refreshState() {
   const s = await api.getState();
   Object.assign(state, s);
+  if (s.study_pending) state.page="notebooks";
   state.history ||= [];
   state.ocr_engines ||= [];
   state.mcp ||= {state:"stopped"};
@@ -541,11 +570,13 @@ async function init() {
     return;
   }
 
-  if (!state.config.explain_intro_seen) {
+  if (location.hash === "#setup-ai") {
+    actions.showExplainSettings(false);
+  } else if (!state.config.explain_intro_seen) {
     api.claimExplainIntro().then(({ show }) => {
       state.config.explain_intro_seen = true;
       if (show && !state.config.explain?.enabled) {
-        showExplainIntro(() => actions.showExplainSettings(true));
+        showExplainIntro(() => actions.showExplainSettings(true),state.config.explain_hotkey);
       }
     }).catch(err => showToast(err.message, "error"));
   }
@@ -559,6 +590,33 @@ async function init() {
   }).catch(() => {}); // Setup probes again on demand.
   subscribeEvents((evt) => {
     switch (evt.type) {
+      case "setup_ai": actions.showExplainSettings(false);break;
+      case "speech_gpu":
+        state.config.speech_gpu=evt.payload;
+        if (evt.payload) document.querySelector(".voice-boost")?.remove();
+        break;
+      case "speech_fallback":
+        showToast(evt.payload,"error");
+        break;
+      case "note_mode":
+        state.config.note_mode = evt.payload;
+        syncMode(evt.payload);
+        break;
+      case "study_pending":
+        actions.navigate("notebooks");
+        break;
+      case "study_error":
+        showToast(evt.payload, "error");
+        if (state.page === "notebooks") renderPage();
+        break;
+      case "study_saved":
+        state.bookID = evt.payload;
+        showToast("Study note saved", "success");
+        if (state.page === "notebooks") renderPage();
+        break;
+      case "study_expired":
+        if (state.page === "notebooks") renderPage();
+        break;
       case "capture_progress":
         state.ocr_status = evt.payload?.status || "ready";
         renderBanner();

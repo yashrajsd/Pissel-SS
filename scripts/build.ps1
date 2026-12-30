@@ -1,4 +1,4 @@
-# Builds Pixel to Structure Windows executables (GUI tray + CLI).
+# Builds Pissel Windows executables (GUI tray + CLI).
 param(
     [string]$Version = "0.1.0",
     [string]$OutDir = "bin"

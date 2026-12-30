@@ -526,11 +526,11 @@ func defaultSpecs(m *Manager) []clientSpec {
 		{
 			id:          ClientVSCode,
 			name:        "VS Code / GitHub Copilot",
-			description: "Registers Pixel to Structure as a local Streamable HTTP MCP server for Copilot Chat and VS Code MCP tools.",
+			description: "Registers Pissel as a local Streamable HTTP MCP server for Copilot Chat and VS Code MCP tools.",
 			configKey:   "servers",
 			transport:   "streamable-http",
 			autoConfig:  true,
-			notes:       "Reload VS Code after applying configuration so GitHub Copilot discovers the 6 Pixel tools.",
+			notes:       "Reload VS Code after applying configuration so GitHub Copilot discovers the 6 Pissel tools.",
 			detectFn: func() bool {
 				if _, err := exec.LookPath("code"); err == nil {
 					return true
@@ -568,7 +568,7 @@ func defaultSpecs(m *Manager) []clientSpec {
 		{
 			id:          ClientClaudeCode,
 			name:        "Claude Code",
-			description: "Connects Claude Code CLI/IDE directly to your local Pixel session via MCP HTTP transport.",
+			description: "Connects Claude Code CLI/IDE directly to your local Pissel session via MCP HTTP transport.",
 			configKey:   "mcpServers",
 			transport:   "streamable-http",
 			autoConfig:  true,
@@ -598,7 +598,7 @@ func defaultSpecs(m *Manager) []clientSpec {
 		{
 			id:          ClientCursor,
 			name:        "Cursor",
-			description: "Adds Pixel to Structure to Cursor's global MCP server configuration for Agent mode.",
+			description: "Adds Pissel to Cursor's global MCP server configuration for Agent mode.",
 			configKey:   "mcpServers",
 			transport:   "streamable-http",
 			autoConfig:  true,

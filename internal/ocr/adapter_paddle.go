@@ -316,7 +316,7 @@ func describePaddleOCR(cfg EngineConfig, hw HardwareInfo) EngineDescriptor {
 		ConfidenceReported:  true,
 		DependencyKind:      "python_required",
 		DependencyBadge:     "Python Required",
-		DependencyNote:      "Requires Python 3.10–3.12 (64-bit). Pixel Structure will use your existing Python installation. Python will not be downloaded automatically.",
+		DependencyNote:      "Requires Python 3.10–3.12 (64-bit). Pissel will use your existing Python installation. Python will not be downloaded automatically.",
 		DiskStorageMB:       "~21–175 MB models + ~600–900 MB venv dependencies (separate)",
 		RuntimeRAMMB:        "~1.5–2.5 GB RAM planning budget (Mobile CPU)",
 		Profiles:            []EngineProfile{ProfileLightweight, ProfileBalanced, ProfileAccuracy},

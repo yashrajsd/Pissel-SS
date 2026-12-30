@@ -69,6 +69,21 @@ func (c *explainCard) buttons() []cardButton {
 		out = append(out, cardButton{id, caption, left, top, right, top + px(36), bg, fg})
 	}
 	add("close", "\u00d7", end-px(36), px(13), end, surface, white)
+	if c.book != nil {
+		c.bookControls(add)
+		return out
+	}
+	if c.review != nil {
+		if c.answer != "" {
+			add("approve", "Send text", end-px(123), bottom-px(36), end, accent, ink)
+		}
+		return out
+	}
+	if c.choice != nil {
+		add(inputOCR, "OCR + AI", px(20), px(57), c.w/2-px(5), surface, white)
+		add(inputImage, "AI", c.w/2+px(5), px(57), end, surface, white)
+		return out
+	}
 	if c.picking {
 		for i := c.offset; i < min(c.offset+c.rows(), len(c.options)); i++ {
 			d := c.options[i]
@@ -93,6 +108,9 @@ func (c *explainCard) buttons() []cardButton {
 	a, b := uintptr(surface), uintptr(0)
 	if c.showPrompt {
 		a, b = b, a
+	}
+	if c.narrator != nil {
+		add("listen", c.voiceLabel(), end-px(134), px(13), end-px(44), surface, accent)
 	}
 	add("report", "Diagnosis", px(20), px(13), px(126), a, white)
 	add("prompt", "Fix prompt", px(130), px(13), px(244), b, white)
@@ -137,6 +155,22 @@ func (c *explainCard) click(x, y int) {
 	c.hover = 0
 	if b.id == "close" {
 		procPostMessageW.Call(c.panel, wmClose, 0, 0)
+		return
+	}
+	if b.id == "listen" {
+		c.toggleReading()
+		return
+	}
+	if c.book != nil {
+		c.bookClick(b)
+		return
+	}
+	if c.review != nil {
+		c.acceptReview()
+		return
+	}
+	if c.choice != nil {
+		*c.choice = b.id
 		return
 	}
 	if c.sendResult != nil {
@@ -185,7 +219,20 @@ var setBackgroundMode = gdi32.NewProc("SetBkMode")
 func (c *explainCard) paintDebug(dc uintptr, label func(string, int, int, int, uintptr, uintptr, uintptr)) {
 	px := c.px
 	setBackgroundMode.Call(dc, 1)
-	if c.picking {
+	if c.book != nil {
+		c.paintBook(label)
+	} else if c.review != nil {
+		label(c.title, px(20), px(15), c.w-px(70), c.heading, 0xffd0bc, 0)
+		status := c.sendStatus
+		if status == "" {
+			status = "Text only to " + c.model + "   /   Ctrl + Enter"
+		}
+		label(status, px(20), c.h-px(53), c.w-px(156), c.font, 0xccc4bb, 0)
+	} else if c.choice != nil {
+		label(c.title, px(20), px(15), c.w-px(70), c.heading, 0xffd0bc, 0)
+		label("Review text", px(20), px(94), c.w/2-px(5), c.font, 0xccc4bb, 1)
+		label("Send image", c.w/2+px(5), px(94), c.w-px(20), c.font, 0xccc4bb, 1)
+	} else if c.picking {
 		label("Choose session", px(20), px(15), c.w-px(70), c.heading, 0xf8f6f5, 0)
 	} else if c.answer == "" {
 		label("Debug mode", px(20), px(15), c.w-px(70), c.heading, 0xffd0bc, 0)
@@ -215,7 +262,7 @@ func (c *explainCard) paintDebug(dc uintptr, label func(string, int, int, int, u
 		}
 		align := uintptr(1)
 		pad := px(4)
-		if b.id == "choose" || b.id == "session" {
+		if b.id == "choose" || b.id == "session" || b.id == "book" || b.id == "books" {
 			align = 0
 			pad = px(12)
 		}

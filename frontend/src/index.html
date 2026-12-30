@@ -1,12 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pixel → Structure</title>
+  <title>Pissel</title>
   <link rel="stylesheet" href="./styles/theme.css" />
   <link rel="stylesheet" href="./styles/workspace.css" />
   <link rel="stylesheet" href="./animations/motion.css" />
+  <link rel="stylesheet" href="./styles/notebooks.css" />
+  <link rel="stylesheet" href="./styles/appearance.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -19,13 +21,21 @@
           </svg>
         </div>
         <div>
-          <div class="brand-name">Pixel <span class="brand-arrow">/</span> Structure</div>
+          <div class="brand-name">Pissel</div>
 
         </div>
       </div>
 
       <nav class="nav-list" id="nav-list"></nav>
 
+      <fieldset id="note-mode" class="note-mode">
+        <legend>Note style</legend>
+        <div class="mode-track">
+          <label title="Summarizer - key takeaways"><input type="radio" name="note-mode" value="summarizer" checked><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Summarizer</span></label>
+          <label title="Learning - key points, questions and answers"><input type="radio" name="note-mode" value="learning"><svg viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/></svg><span>Learning</span></label>
+          <label title="Developer - implementation and verification"><input type="radio" name="note-mode" value="developer"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Developer</span></label>
+        </div>
+      </fieldset>
       <div class="sidebar-footer">
         <button class="mcp-pill" id="sidebar-mcp-pill" type="button" title="Open Integrations">
           <span class="status-dot" id="sidebar-mcp-dot"></span>

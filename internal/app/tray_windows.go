@@ -72,12 +72,11 @@ const (
 	tpmRightBtn = 0x0002
 	tpmRetCmd   = 0x0100
 
-	trayHotkeyID    = 101
-	explainHotkeyID = 102
-	debugHotkeyID   = 103
-	menuDebug       = 1012
-	wmExplainConfig = 0x8000 + 43
-	menuExplain     = 1011
+	menuDebug     = 1012
+	menuStudy     = 1013
+	menuTranslate = 1014
+	wmShortcuts   = 0x8000 + 43
+	menuExplain   = 1011
 
 	menuOpenUI       = 1000
 	menuCapture      = 1001
@@ -150,21 +149,21 @@ type iconInfo struct {
 // TrayApp runs the native Windows system tray icon, global shortcut listener,
 // balloon notifications, and dispatches capture/export actions off the UI thread.
 type TrayApp struct {
-	service           *Service
-	explainMu         sync.Mutex
-	explainRegistered bool
-	debugRegistered   bool
-	mu                sync.Mutex
-	hwnd              uintptr
-	hIcon             uintptr
-	openUI            func()
-	ctx               context.Context
-	cancel            context.CancelFunc
-	wg                sync.WaitGroup
+	service          *Service
+	explainMu        sync.Mutex
+	bindings         map[uintptr]int
+	shortcutRequests chan shortcutRequest
+	mu               sync.Mutex
+	hwnd             uintptr
+	hIcon            uintptr
+	openUI           func(string)
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
 }
 
 // SetOpenUIFunc registers a callback that opens the main light-themed desktop window.
-func (t *TrayApp) SetOpenUIFunc(fn func()) {
+func (t *TrayApp) SetOpenUIFunc(fn func(string)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.openUI = fn
@@ -180,7 +179,7 @@ var (
 
 // NewTrayApp constructs a Windows system tray host backed by service.
 func NewTrayApp(service *Service) *TrayApp {
-	t := &TrayApp{service: service}
+	t := &TrayApp{service: service, shortcutRequests: make(chan shortcutRequest, 1)}
 	service.SetNotifier(t)
 	return t
 }
@@ -228,7 +227,7 @@ func (t *TrayApp) Run(ctx context.Context) error {
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := syscall.UTF16PtrFromString("PixelToStructureTrayWindow")
-	title, _ := syscall.UTF16PtrFromString("Pixel to Structure")
+	title, _ := syscall.UTF16PtrFromString("Pissel")
 
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
@@ -258,47 +257,19 @@ func (t *TrayApp) Run(ctx context.Context) error {
 	nid.uFlags = nifMessage | nifIcon | nifTip
 	nid.uCallbackMessage = wmTrayIcon
 	nid.hIcon = t.hIcon
-	copyUTF16(nid.szTip[:], "Pixel to Structure — Press "+t.service.Config().Hotkey)
+	copyUTF16(nid.szTip[:], "Pissel — Press "+t.service.Config().Hotkey)
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 	defer func() {
 		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 	}()
 
-	// Register configured global hotkey.
-	hk, err := capture.ParseHotkey(t.service.Config().Hotkey)
-	if err != nil {
-		t.service.logger.Warn("invalid hotkey, falling back to Ctrl+Shift+X", "err", err)
-		hk, _ = capture.ParseHotkey("Ctrl+Shift+X")
-	}
-	if ok, _, regErr := procRegisterHotKey.Call(hwnd, trayHotkeyID, uintptr(hk.Modifiers), uintptr(hk.VK)); ok == 0 {
-		t.service.logger.Warn("failed to register global hotkey", "hotkey", hk.Raw, "err", regErr)
-		t.Notify("Pixel to Structure", "Could not register "+hk.Raw+". Use the tray icon to capture.")
-	} else {
-		defer procUnregisterHotKey.Call(hwnd, trayHotkeyID)
-		t.Notify("Pixel to Structure", "Running in background. Press "+hk.Raw+" to capture a region.")
-	}
-
-	events, unsubscribe := t.service.Subscribe()
-	defer unsubscribe()
-	t.syncExplainShortcut(hwnd)
-	defer procUnregisterHotKey.Call(hwnd, explainHotkeyID)
-	defer procUnregisterHotKey.Call(hwnd, debugHotkeyID)
-	done := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case event, ok := <-events:
-				if !ok {
-					return
-				}
-				if event.Type == "config_updated" {
-					procPostMessageW.Call(hwnd, wmExplainConfig, 0, 0)
-				}
-			}
+	t.refreshShortcuts(hwnd, t.service.Config(), true)
+	defer func() {
+		for id := range t.bindings {
+			procUnregisterHotKey.Call(hwnd, id)
 		}
 	}()
+	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		select {
@@ -364,7 +335,7 @@ func (t *TrayApp) openResultWindowAsync(rec *CaptureRecord) {
 		rec = t.service.LastResult()
 	}
 	if rec == nil {
-		t.Notify("Pixel to Structure", "No capture result yet. Press "+t.service.Config().Hotkey+" first.")
+		t.Notify("Pissel", "No capture result yet. Press "+t.service.Config().Hotkey+" first.")
 		return
 	}
 	t.wg.Add(1)
@@ -387,10 +358,12 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 
 	cfg := t.service.Config()
 	if t.openUI != nil {
-		appendMenuItem(menu, mfString, menuOpenUI, "Open Pixel → Structure")
+		appendMenuItem(menu, mfString, menuOpenUI, "Open Pissel")
 	}
-	appendMenuItem(menu, mfString, menuDebug, "Debug error (Ctrl+Alt+Shift+D)")
-	appendMenuItem(menu, mfString, menuExplain, "Explain selection (Ctrl+Shift+Q)")
+	appendMenuItem(menu, mfString, menuTranslate, "Translate to "+cfg.TranslateLanguage+" ("+cfg.TranslateHotkey+")")
+	appendMenuItem(menu, mfString, menuStudy, "Add study note ("+cfg.StudyHotkey+")")
+	appendMenuItem(menu, mfString, menuDebug, "Debug error ("+cfg.DebugHotkey+")")
+	appendMenuItem(menu, mfString, menuExplain, "Explain selection ("+cfg.ExplainHotkey+")")
 	appendMenuItem(menu, mfString, menuCapture, "Capture Region ("+cfg.Hotkey+")")
 	appendMenuItem(menu, mfString, menuShowResult, "Show Last Result (Quick)")
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
@@ -443,18 +416,35 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 }
 
 func (t *TrayApp) handleCommand(cmd int) {
+	if (cmd == menuTranslate || cmd == menuExplain || cmd == menuStudy || cmd == menuDebug) && !t.service.Config().Explain.Enabled {
+		t.Notify("Set up AI shortcuts", "Enable Screen Explain in Settings to use this command.")
+		if t.service.Broadcast(ServiceEvent{Type: "setup_ai"}) {
+			return
+		}
+		t.mu.Lock()
+		open := t.openUI
+		t.mu.Unlock()
+		if open != nil {
+			go open("#setup-ai")
+		}
+		return
+	}
 	switch cmd {
 	case menuOpenUI:
 		t.mu.Lock()
 		fn := t.openUI
 		t.mu.Unlock()
 		if fn != nil {
-			go fn()
+			go fn("")
 		}
+	case menuTranslate:
+		t.startExplainAsync(menuTranslate)
+	case menuStudy:
+		t.startStudy()
 	case menuDebug:
-		t.startExplainAsync(true)
+		t.startExplainAsync(menuDebug)
 	case menuExplain:
-		t.startExplainAsync(false)
+		t.startExplainAsync(menuExplain)
 	case menuCapture:
 		t.startCaptureAsync()
 	case menuShowResult:
@@ -466,44 +456,44 @@ func (t *TrayApp) handleCommand(cmd int) {
 			defer t.wg.Done()
 			st, err := t.service.SetMCPEnabled(t.ctx, !running)
 			if err != nil {
-				t.Notify("Pixel to Structure", "MCP error: "+err.Error())
+				t.Notify("Pissel", "MCP error: "+err.Error())
 			} else if st.State == mcp.StateRunning {
-				t.Notify("Pixel to Structure", fmt.Sprintf("MCP server running on 127.0.0.1:%d", st.Port))
+				t.Notify("Pissel", fmt.Sprintf("MCP server running on 127.0.0.1:%d", st.Port))
 			} else {
-				t.Notify("Pixel to Structure", "MCP server stopped.")
+				t.Notify("Pissel", "MCP server stopped.")
 			}
 		}()
 	case menuFmtMarkdown:
 		t.service.SetDefaultFormat(FormatMarkdown)
-		t.Notify("Pixel to Structure", "Default format set to Markdown.")
+		t.Notify("Pissel", "Default format set to Markdown.")
 	case menuFmtJSON:
 		t.service.SetDefaultFormat(FormatJSON)
-		t.Notify("Pixel to Structure", "Default format set to JSON.")
+		t.Notify("Pissel", "Default format set to JSON.")
 	case menuToggleDev:
 		on := t.service.ToggleDeveloperMode()
 		state := "OFF"
 		if on {
 			state = "ON"
 		}
-		t.Notify("Pixel to Structure", "Developer mode: "+state)
+		t.Notify("Pissel", "Developer mode: "+state)
 	case menuToggleAI:
 		on := t.service.ToggleAI()
 		state := "OFF"
 		if on {
 			state = "ON"
 		}
-		t.Notify("Pixel to Structure", "AI enhancement: "+state)
+		t.Notify("Pissel", "AI enhancement: "+state)
 	case menuCopyMarkdown:
 		if err := t.service.CopyMarkdown(t.service.LastResult()); err != nil {
-			t.Notify("Pixel to Structure", err.Error())
+			t.Notify("Pissel", err.Error())
 		} else {
-			t.Notify("Pixel to Structure", "Copied Markdown to clipboard.")
+			t.Notify("Pissel", "Copied Markdown to clipboard.")
 		}
 	case menuCopyJSON:
 		if err := t.service.CopyJSON(t.service.LastResult()); err != nil {
-			t.Notify("Pixel to Structure", err.Error())
+			t.Notify("Pissel", err.Error())
 		} else {
-			t.Notify("Pixel to Structure", "Copied JSON to clipboard.")
+			t.Notify("Pissel", "Copied JSON to clipboard.")
 		}
 	case menuExit:
 		if t.cancel != nil {
@@ -523,20 +513,21 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 
 	switch msg {
-	case wmExplainConfig:
-		t.syncExplainShortcut(hwnd)
+	case 0x113: // Retry combinations held by a previously running copy.
+		if wParam == 77 && len(t.bindings) < len(t.service.Config().shortcuts()) {
+			t.refreshShortcuts(hwnd, t.service.Config(), true)
+		}
+		return 0
+	case wmShortcuts:
+		select {
+		case request := <-t.shortcutRequests:
+			request.done <- t.refreshShortcuts(hwnd, request.config, false)
+		default:
+		}
 		return 0
 	case wmHotkey:
-		if wParam == debugHotkeyID {
-			t.startExplainAsync(true)
-			return 0
-		}
-		if wParam == explainHotkeyID {
-			t.startExplainAsync(false)
-			return 0
-		}
-		if wParam == trayHotkeyID {
-			t.startCaptureAsync()
+		if command, ok := t.bindings[wParam]; ok {
+			t.handleCommand(command)
 		}
 		return 0
 	case wmTrayIcon:
@@ -550,7 +541,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			fn := t.openUI
 			t.mu.Unlock()
 			if fn != nil {
-				go fn()
+				go fn("")
 			} else {
 				t.openResultWindowAsync(t.service.LastResult())
 			}

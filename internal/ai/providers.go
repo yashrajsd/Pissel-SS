@@ -97,7 +97,7 @@ func (p *OpenAICompatProvider) Enhance(ctx context.Context, doc *models.Document
 	}
 
 	systemPrompt := strings.Join([]string{
-		"You are an OCR post-processing assistant for Pixel to Structure.",
+		"You are an OCR post-processing assistant for Pissel.",
 		"Rules:",
 		"1. Do NOT invent missing text or table cell values.",
 		"2. Correct only obvious OCR character errors.",

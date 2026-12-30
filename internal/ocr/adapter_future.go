@@ -36,7 +36,7 @@ func describeEasyOCR(cfg EngineConfig, hw HardwareInfo) EngineDescriptor {
 		ConfidenceReported: true,
 		DependencyKind:     "python_required",
 		DependencyBadge:    "Python Required",
-		DependencyNote:     "Requires Python 3.10–3.12 (64-bit). Pixel Structure will use your existing Python installation. Python will not be downloaded automatically.",
+		DependencyNote:     "Requires Python 3.10–3.12 (64-bit). Pissel will use your existing Python installation. Python will not be downloaded automatically.",
 		DiskStorageMB:      "~800 MB–2.5 GB (with PyTorch runtime)",
 		RuntimeRAMMB:       "~2.0–4.0 GB RAM",
 		Profiles:           []EngineProfile{ProfileBalanced, ProfileAccuracy},

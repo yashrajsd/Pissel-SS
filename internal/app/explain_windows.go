@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/yashrajsd/pissel/internal/speech"
 	"math"
 	"runtime"
 	"strings"
@@ -11,48 +12,30 @@ import (
 
 	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/capture"
+	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/internal/handoff"
 	"github.com/yashrajsd/pissel/pkg/models"
 )
 
-func (t *TrayApp) syncExplainShortcut(hwnd uintptr) {
-	enabled := t.service.Config().Explain.Enabled
-	syncKey := func(id uintptr, shortcut string, registered *bool, title, menu string) {
-		if enabled == *registered {
-			return
-		}
-		if !enabled {
-			procUnregisterHotKey.Call(hwnd, id)
-			*registered = false
-			return
-		}
-		hk, err := capture.ParseHotkey(shortcut)
-		if err != nil {
-			return
-		}
-		ok, _, _ := procRegisterHotKey.Call(hwnd, id, uintptr(hk.Modifiers), uintptr(hk.VK))
-		*registered = ok != 0
-		if !*registered {
-			t.Notify(title, shortcut+" is in use. Choose "+menu+" from the tray.")
-		}
-	}
-	syncKey(explainHotkeyID, "Ctrl+Shift+Q", &t.explainRegistered, "Screen Explain", "Explain selection")
-	syncKey(debugHotkeyID, "Ctrl+Alt+Shift+D", &t.debugRegistered, "Debug mode", "Debug error")
-}
-
 // Queue work on the tray thread so shutdown and the capture wait group stay serialized.
-func (t *TrayApp) RequestDebug() bool {
+func (t *TrayApp) RequestDebug() bool     { return t.requestCommand(menuDebug) }
+func (t *TrayApp) RequestTranslate() bool { return t.requestCommand(menuTranslate) }
+func (t *TrayApp) requestCommand(command uintptr) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.hwnd == 0 {
 		return false
 	}
-	ok, _, _ := procPostMessageW.Call(t.hwnd, wmCommand, menuDebug, 0)
+	ok, _, _ := procPostMessageW.Call(t.hwnd, wmCommand, command, 0)
 	return ok != 0
 }
 
-func (t *TrayApp) startExplainAsync(debug bool) {
+func (t *TrayApp) startExplainAsync(command int) {
+	debug := command == menuDebug
 	title := "Screen Explain"
+	if command == menuTranslate {
+		title = "Translate to " + t.service.Config().TranslateLanguage
+	}
 	if debug {
 		title = "Debug mode"
 	}
@@ -81,6 +64,10 @@ func (t *TrayApp) startExplainAsync(debug bool) {
 			return
 		}
 		res, err := s.capturer.CaptureInteractive(t.ctx)
+		mode := inputImage
+		if err == nil {
+			mode, err = chooseInput(t.ctx, res, cfg, title)
+		}
 		s.captureMu.Unlock()
 		if err != nil {
 			if err != capture.ErrCaptureCancelled && err != capture.ErrEmptySelection {
@@ -88,15 +75,32 @@ func (t *TrayApp) startExplainAsync(debug bool) {
 			}
 			return
 		}
-		if s.Config().Explain != c || t.ctx.Err() != nil {
+		if s.Config().Explain != c || s.Config().CaptureInput != cfg.CaptureInput || t.ctx.Err() != nil {
 			return
 		}
-		if !showExplanation(t.ctx, res.ScreenRegion, res.DPIScale, c.Model, cfg.ReducedMotion, debug, &s.Chat, s.CopyText, func(ctx context.Context) (string, error) {
+		if command == menuTranslate {
+			t.translateSelection(res, cfg, mode, key)
+			return
+		}
+		var text string
+		if mode == inputOCR {
+			text, err = s.reviewOCR(t.ctx, res, cfg)
+			if err != nil || s.Config().Explain != c {
+				return
+			}
+		}
+		if !runCard(t.ctx, res.ScreenRegion, res.DPIScale, c.Model, cfg.ReducedMotion, debug, &s.Chat, s.CopyText, func(ctx context.Context) (string, error) {
+			if mode == inputOCR {
+				if debug {
+					return c.DebugText(ctx, text, key)
+				}
+				return c.ExplainText(ctx, text, key)
+			}
 			if debug {
 				return c.Debug(ctx, res.Image, key)
 			}
 			return c.Explain(ctx, res.Image, key)
-		}) {
+		}, nil, nil, cardOptions{service: s}) {
 			t.Notify(title, "Could not open the explanation window.")
 		}
 	}()
@@ -127,7 +131,20 @@ func glowPoint(x, y int32, phase float64) explainVertex {
 
 const explainPaper = 0x1d1917
 
+type cardOptions struct {
+	service     *Service
+	book        *bookPicker
+	translation *translationJob
+}
 type explainCard struct {
+	narrator                                 *Service
+	reading                                  uint64
+	language                                 string
+	translated                               []screenLabel
+	original                                 bool
+	book                                     *bookPicker
+	review                                   *string
+	choice                                   *string
 	picking                                  bool
 	options                                  []handoff.Destination
 	offset, hover                            int
@@ -192,6 +209,32 @@ func shapeExplain(hwnd uintptr, w, h, r, inset int) bool {
 }
 
 func showExplanation(parent context.Context, b models.BoundingBox, scale float64, model string, reduced, debug bool, router *handoff.Router, copyText func(string) error, ask func(context.Context) (string, error)) bool {
+	return runCard(parent, b, scale, model, reduced, debug, router, copyText, ask, nil, nil)
+}
+
+func chooseInput(ctx context.Context, res *document.CaptureResult, cfg Config, title string) (string, error) {
+	if cfg.CaptureInput == inputImage || cfg.CaptureInput == inputOCR {
+		return cfg.CaptureInput, nil
+	}
+	var mode string
+	if !runCard(ctx, res.ScreenRegion, res.DPIScale, title, cfg.ReducedMotion, false, nil, nil, nil, &mode, nil) || mode == "" || ctx.Err() != nil {
+		return "", capture.ErrCaptureCancelled
+	}
+	return mode, nil
+}
+
+func (s *Service) reviewOCR(ctx context.Context, res *document.CaptureResult, cfg Config) (string, error) {
+	var text string
+	ok := runCard(ctx, res.ScreenRegion, res.DPIScale, cfg.Explain.Provider, cfg.ReducedMotion, false, nil, nil, func(ctx context.Context) (string, error) {
+		return s.selectionText(ctx, res.Image)
+	}, nil, &text)
+	if !ok || text == "" || ctx.Err() != nil {
+		return "", capture.ErrCaptureCancelled
+	}
+	return text, nil
+}
+
+func runCard(parent context.Context, b models.BoundingBox, scale float64, model string, reduced, debug bool, router *handoff.Router, copyText func(string) error, ask func(context.Context) (string, error), choice, review *string, options ...cardOptions) bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	ctx, cancel := context.WithCancel(parent)
@@ -204,7 +247,7 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 		wc.cbSize = uint32(unsafe.Sizeof(wc))
 		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	})
-	c := &explainCard{chat: router, ctx: ctx, model: model, debug: debug, title: "Screen Explain", scale: max(1, scale), copyText: copyText}
+	c := &explainCard{review: review, choice: choice, chat: router, ctx: ctx, model: model, debug: debug, title: "Screen Explain", scale: max(1, scale), copyText: copyText}
 	px := c.px
 	bounds := winRect{int32(b.X), int32(b.Y), int32(b.Right()), int32(b.Bottom())}
 	mon, _, _ := user32.NewProc("MonitorFromRect").Call(uintptr(unsafe.Pointer(&bounds)), 2)
@@ -225,13 +268,38 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 		c.w = min(px(556), int(work.Right-work.Left))
 		c.h = min(px(536), int(work.Bottom-work.Top))
 	}
+	if review != nil {
+		c.title = "Review OCR text"
+		c.w = min(px(534), int(work.Right-work.Left))
+		c.h = min(px(398), int(work.Bottom-work.Top))
+	}
+	if choice != nil {
+		c.title = model
+		c.w = min(px(398), int(work.Right-work.Left))
+		c.h = min(px(142), int(work.Bottom-work.Top))
+	}
+	var opts cardOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	c.narrator = opts.service
+	defer c.stopReading()
+	if opts.translation != nil {
+		c.language = opts.translation.language
+		c.title = "Translate to " + opts.translation.language
+	}
+	if opts.book != nil {
+		c.book = opts.book
+		c.w = min(px(412), int(work.Right-work.Left))
+		c.h = min(px(255), int(work.Bottom-work.Top))
+	}
 	x, y := cardPosition(b, work, c.w, c.h, px(12))
 	create := func(ex uintptr, x, y, w, h int) uintptr {
 		hwnd, _, _ := procCreateWindowExW.Call(ex|0x88, uintptr(unsafe.Pointer(class)), 0, 0x82000000, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, instance, 0)
 		return hwnd
 	}
 	g := max(1, min(px(3), b.Width/4, b.Height/4))
-	fw, fh := b.Width, b.Height
+	fw, fh := max(1, b.Width), max(1, b.Height)
 	c.frame = create(0x08000000, b.X, b.Y, fw, fh)
 	if c.frame == 0 {
 		return false
@@ -260,24 +328,33 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 	c.font = font(15, 400)
 	c.heading = font(16, 600)
 	c.brush, _, _ = procCreateSolidBrush.Call(explainPaper)
-	reserved, top := 102, 54
-	if c.debug && router != nil {
-		reserved, top = 202, 64
-		c.target = router.Selected()
-	}
-	edit, _ := syscall.UTF16PtrFromString("EDIT")
-	c.edit, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(edit)), 0, wsChild|wsVisible|esReadOnly|esMultiline|esAutoVScroll|wsVScroll, uintptr(px(20)), uintptr(px(top)), uintptr(c.w-px(34)), uintptr(c.h-px(reserved)), c.panel, 0, instance, 0)
-	if c.edit == 0 {
-		return false
-	}
-	if debug {
-		darkScroll(c.edit)
-	}
-	procSendMessageW.Call(c.edit, wmSetFont, c.font, 0)
-	if debug {
-		setWindowText(c.edit, "Tracing the error and checking possible causes...")
-	} else {
-		setWindowText(c.edit, "Reading your selection\u2026")
+	if choice == nil {
+		reserved, top := 102, 54
+		if review != nil {
+			reserved, top = 138, 62
+		}
+		if c.debug && router != nil {
+			reserved, top = 202, 64
+			c.target = router.Selected()
+		}
+		edit, _ := syscall.UTF16PtrFromString("EDIT")
+		c.edit, _, _ = procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(edit)), 0, wsChild|wsVisible|esReadOnly|esMultiline|esAutoVScroll, uintptr(px(20)), uintptr(px(top)), uintptr(c.w-px(40)), uintptr(c.h-px(reserved)), c.panel, 0, instance, 0)
+		if c.edit == 0 {
+			return false
+		}
+		if debug || review != nil {
+			darkScroll(c.edit)
+		}
+		procSendMessageW.Call(c.edit, wmSetFont, c.font, 0)
+		if review != nil {
+			setWindowText(c.edit, "Recognizing text locally...")
+		} else if opts.translation != nil {
+			setWindowText(c.edit, "Translating selection...")
+		} else if debug {
+			setWindowText(c.edit, "Tracing the error and checking possible causes...")
+		} else {
+			setWindowText(c.edit, "Reading your selection\u2026")
+		}
 	}
 	interval := uintptr(40)
 	if reduced {
@@ -290,7 +367,9 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 	explainWindows.Store(c.panel, c)
 	defer explainWindows.Delete(c.frame)
 	defer explainWindows.Delete(c.panel)
-	procShowWindow.Call(c.frame, 4)
+	if b.Width > 0 && b.Height > 0 {
+		procShowWindow.Call(c.frame, 4)
+	}
 	procShowWindow.Call(c.panel, swShow)
 	procSetForegroundWin.Call(c.panel)
 	type response struct {
@@ -298,7 +377,10 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 		err  error
 	}
 	result := make(chan response, 1)
-	go func() { answer, err := ask(ctx); result <- response{answer, err} }()
+	if choice == nil {
+		go func() { answer, err := ask(ctx); result <- response{answer, err} }()
+	}
+	var wheel int
 	var msg winMsg
 	for {
 		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -312,11 +394,75 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 		if ctx.Err() != nil || (msg.message == 0x100 && msg.wParam == 27) {
 			break
 		}
+		if choice != nil && msg.message == 0x100 {
+			buttons := c.buttons()
+			switch msg.wParam {
+			case 9, 37, 38, 39, 40:
+				if c.book != nil {
+					c.book.seconds = 0
+				}
+				if msg.wParam == 37 || msg.wParam == 38 {
+					c.hover--
+					if c.hover < 2 {
+						c.hover = len(buttons)
+					}
+				} else {
+					c.hover++
+					if c.hover < 2 || c.hover > len(buttons) {
+						c.hover = 2
+					}
+				}
+				procInvalidateRect.Call(c.panel, 0, 0)
+			case 13, 32:
+				if c.hover >= 2 && c.hover <= len(buttons) {
+					button := buttons[c.hover-1]
+					c.click(button.x+1, button.y+1)
+					if *choice != "" {
+						return true
+					}
+				}
+			}
+		}
+		// A multiline edit still supports line scrolling without a native gutter.
+		if msg.message == 0x20a && c.edit != 0 && !c.picking {
+			scrollEdit(c.edit, msg.wParam, &wheel)
+			continue
+		}
+		if review != nil && msg.message == 0x100 && (msg.wParam == 13 || msg.wParam == 65) {
+			ctrl, _, _ := user32.NewProc("GetKeyState").Call(17)
+			if ctrl&0x8000 != 0 {
+				if msg.wParam == 65 {
+					procSendMessageW.Call(c.edit, 0xb1, 0, ^uintptr(0))
+					continue
+				}
+				if c.acceptReview() {
+					break
+				}
+				continue
+			}
+		}
+		if len(c.translated) > 0 && msg.message == 0x100 && msg.wParam == 9 {
+			c.toggleTranslation()
+			continue
+		}
 		if c.debug && msg.message == 0x100 && msg.wParam == 9 {
 			c.togglePrompt()
 			continue
 		}
 		if msg.message == 0x113 && msg.hwnd == c.panel {
+			if c.reading != 0 {
+				status := c.narrator.Speech.Status()
+				if status.ID != c.reading || !status.Active {
+					if status.ID == c.reading && status.Error != "" {
+						c.narrator.notify("Read aloud", status.Error)
+					}
+					c.reading = 0
+					procInvalidateRect.Call(c.panel, 0, 0)
+				}
+			}
+			if c.book != nil && c.bookTick() {
+				break
+			}
 			select {
 			case err := <-c.sendResult:
 				c.sendResult = nil
@@ -332,13 +478,21 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 					r.text = r.err.Error()
 				} else {
 					c.answer = r.text
+					if opts.translation != nil {
+						c.placeTranslation(opts.translation.blocks, fw, fh)
+					}
 					c.action = c.copyLabel()
 				}
 				setWindowText(c.edit, strings.ReplaceAll(strings.ReplaceAll(r.text, "\r\n", "\n"), "\n", "\r\n"))
+				if review != nil && r.err == nil {
+					procSendMessageW.Call(c.edit, 0xcf, 0, 0) // EM_SETREADONLY
+					procSendMessageW.Call(c.edit, 0xc5, 256000, 0)
+					user32.NewProc("SetFocus").Call(c.edit)
+				}
 				procInvalidateRect.Call(c.panel, 0, 0)
 			default:
 			}
-			if !reduced {
+			if !reduced && len(c.translated) == 0 {
 				c.phase += 0.07
 				procInvalidateRect.Call(c.frame, 0, 0)
 			}
@@ -346,6 +500,9 @@ func showExplanation(parent context.Context, b models.BoundingBox, scale float64
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		if (choice != nil && *choice != "") || (review != nil && *review != "") {
+			break
+		}
 	}
 	return true
 }
@@ -374,6 +531,7 @@ func (c *explainCard) togglePrompt() {
 	if c.sendResult != nil {
 		return
 	}
+	c.stopReading()
 	c.showPrompt = !c.showPrompt
 	if c.chat != nil && c.showPrompt {
 		c.target = c.chat.Selected()
@@ -411,8 +569,12 @@ func explainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			setPaper.Call(wp, explainPaper)
 			return c.brush
 		case 0x200:
-			if hwnd == c.panel && c.debug && c.chat != nil {
+			if hwnd == c.panel && (c.review != nil || c.choice != nil || c.debug && c.chat != nil) {
 				n := c.hit(int(int16(lp)), int(int16(lp>>16)))
+				if c.book != nil && c.book.seconds > 0 && n > 0 && c.buttons()[n-1].id == "books" {
+					c.book.seconds = 0
+					procInvalidateRect.Call(c.panel, 0, 0)
+				}
 				if n != c.hover {
 					c.hover = n
 					procInvalidateRect.Call(c.panel, 0, 0)
@@ -421,15 +583,21 @@ func explainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		case wmLButtonUp:
 			x, y := int(int16(lp)), int(int16(lp>>16))
 			if hwnd == c.panel {
-				if c.debug && c.chat != nil {
+				if c.review != nil || c.choice != nil || c.debug && c.chat != nil {
 					c.click(x, y)
+					return 0
+				}
+				if y < c.px(48) && x >= c.w-c.px(169) && x < c.w-c.px(88) {
+					c.toggleReading()
 					return 0
 				}
 				if y < c.px(48) && x >= c.w-c.px(88) {
 					procPostMessageW.Call(hwnd, 0x100, 27, 0)
 				}
 				if y > c.h-c.px(45) && c.answer != "" {
-					if c.debug && x < c.px(236) {
+					if len(c.translated) > 0 && x < c.px(236) {
+						c.toggleTranslation()
+					} else if c.debug && x < c.px(236) {
 						c.togglePrompt()
 					} else if x >= c.w-c.px(135) {
 						c.copyCurrent()
@@ -461,6 +629,9 @@ func (c *explainCard) paint(hwnd, dc uintptr) {
 			direction = 1
 		}
 		explainGradient.Call(dc, uintptr(unsafe.Pointer(&vertices)), 2, uintptr(unsafe.Pointer(&indices)), 1, direction)
+		if len(c.translated) > 0 {
+			c.paintTranslation(dc)
+		}
 		return
 	}
 	procFillRect.Call(dc, uintptr(unsafe.Pointer(&rect)), c.brush)
@@ -474,13 +645,22 @@ func (c *explainCard) paint(hwnd, dc uintptr) {
 		procSelectObject.Call(dc, old)
 	}
 	px := c.px
-	if c.debug && c.chat != nil {
+	if c.review != nil || c.choice != nil || c.debug && c.chat != nil {
 		c.paintDebug(dc, label)
 		return
 	}
-	label("\u2726  "+c.title, px(20), px(9), c.w-px(90), c.heading, 0xffc2bd, 0)
+	label("\u2726  "+c.title, px(20), px(9), c.w-px(170), c.heading, 0xffc2bd, 0)
+	if c.narrator != nil && c.answer != "" {
+		label(c.voiceLabel(), c.w-px(169), px(9), c.w-px(88), c.heading, 0xefdf80, 1)
+	}
 	label("Close  \u00d7", c.w-px(88), px(9), c.w-px(19), c.font, 0xf6e5dd, 2)
-	if c.debug && c.answer != "" {
+	if len(c.translated) > 0 {
+		toggle := "Show original  [Tab]"
+		if c.original {
+			toggle = "Show translation  [Tab]"
+		}
+		label(toggle, px(20), c.h-px(42), c.w-px(142), c.font, 0xffc2bd, 0)
+	} else if c.debug && c.answer != "" {
 		toggle := "Review fix prompt  [Tab]"
 		if c.showPrompt {
 			toggle = "Back to diagnosis  [Tab]"
@@ -490,4 +670,77 @@ func (c *explainCard) paint(hwnd, dc uintptr) {
 		label(c.model, px(20), c.h-px(42), c.w-px(96), c.font, 0xc6ab9f, 0)
 	}
 	label(c.action, c.w-px(137), c.h-px(42), c.w-px(20), c.heading, 0xefdf80, 2)
+}
+
+func (t *TrayApp) startStudy() {
+	t.wg.Add(1)
+	go func() {
+		defer t.wg.Done()
+		s := t.service
+		err := s.CaptureStudy(t.ctx, true)
+		if err == capture.ErrCaptureCancelled || err == capture.ErrEmptySelection || t.ctx.Err() != nil {
+			return
+		}
+		st := s.StudyStatus()
+		if st.Pending != "" && !st.Busy {
+			if s.Broadcast(ServiceEvent{Type: "study_pending"}) {
+				return
+			}
+			t.mu.Lock()
+			open := t.openUI
+			t.mu.Unlock()
+			if open != nil {
+				open("")
+			}
+			return
+		}
+		if err != nil {
+			t.Notify("Notebooks", err.Error())
+			s.Broadcast(ServiceEvent{Type: "study_error", Payload: err.Error()})
+			return
+		}
+		t.Notify("Notebooks", "Study note added")
+		s.Broadcast(ServiceEvent{Type: "study_saved", Payload: st.Active})
+	}()
+}
+
+func (c *explainCard) acceptReview() bool {
+	if c.review == nil || c.answer == "" {
+		return false
+	}
+	length, _, _ := procSendMessageW.Call(c.edit, 14, 0, 0)
+	buf := make([]uint16, length+1)
+	procSendMessageW.Call(c.edit, 13, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	text := strings.ReplaceAll(syscall.UTF16ToString(buf), "\r\n", "\n")
+	if strings.TrimSpace(text) == "" {
+		c.sendStatus = "Enter some text before sending."
+		procInvalidateRect.Call(c.panel, 0, 0)
+		return false
+	}
+	*c.review = text
+	return true
+}
+
+func (c *explainCard) voiceLabel() string {
+	if c.reading != 0 {
+		return "Stop"
+	}
+	return "Listen"
+}
+func (c *explainCard) stopReading() {
+	if c.reading != 0 {
+		c.narrator.Speech.Stop(c.reading)
+		c.reading = 0
+	}
+}
+func (c *explainCard) toggleReading() {
+	if c.narrator == nil || c.answer == "" {
+		return
+	}
+	if c.reading != 0 {
+		c.stopReading()
+	} else {
+		c.reading = c.narrator.Speech.Start(speech.Text(c.currentText()), c.narrator.SpeechOptions(c.language))
+	}
+	procInvalidateRect.Call(c.panel, 0, 0)
 }

@@ -12,7 +12,7 @@ import (
 )
 
 // RunStdioBridge bridges newline-delimited JSON-RPC over stdin/stdout to the
-// running Pixel to Structure localhost MCP HTTP server.
+// running Pissel localhost MCP HTTP server.
 // This lets stdio-only MCP clients connect safely without running a second server.
 func RunStdioBridge(ctx context.Context, endpoint string, in io.Reader, out io.Writer) error {
 	if !strings.HasPrefix(endpoint, "http://127.0.0.1:") && !strings.HasPrefix(endpoint, "http://localhost:") {
@@ -41,7 +41,7 @@ func RunStdioBridge(ctx context.Context, endpoint string, in io.Reader, out io.W
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return fmt.Errorf("bridge request to %s failed: %w (is Pixel to Structure running with AI Integration enabled?)", endpoint, err)
+			return fmt.Errorf("bridge request to %s failed: %w (is Pissel running with AI Integration enabled?)", endpoint, err)
 		}
 		if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
 			sessionID = sid

@@ -400,7 +400,7 @@ html, body {
   align-items: flex-start;
   gap: 9px;
   padding: 8px 0;
-  border-bottom: 1px solid #f0ede7;
+  border-bottom: 1px solid var(--border);
   font-size: 12.5px;
 }
 .activity-item:last-child { border-bottom: none; }
@@ -471,7 +471,7 @@ html, body {
 }
 
 .code-viewer {
-  background: #f8f7f4;
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 14px 16px;
@@ -492,7 +492,7 @@ html, body {
 }
 .doc-node-section { border-left-color: var(--accent); }
 .doc-node-warning { border-left-color: #d97706; background: var(--warning-bg); padding: 8px 12px; border-radius: 0 7px 7px 0; }
-.doc-node-code, .doc-node-terminal { background: #f8f7f4; border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; }
+.doc-node-code, .doc-node-terminal { background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; }
 .doc-meta-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; font-size: 11px; color: var(--text-muted); }
 .doc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 6px; }
 .doc-table th, .doc-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
@@ -525,7 +525,7 @@ html, body {
 .integration-desc { font-size: 12.5px; color: var(--text-secondary); margin: 3px 0 0; }
 .status-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .snippet-box {
-  background: #f8f7f4;
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
@@ -543,7 +543,7 @@ html, body {
   justify-content: space-between;
   gap: 20px;
   padding: 12px 0;
-  border-bottom: 1px solid #f0ede7;
+  border-bottom: 1px solid var(--border);
 }
 .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
 .setting-title { font-weight: 550; font-size: 13.5px; color: var(--text-primary); }
@@ -614,7 +614,7 @@ html, body {
 .toast.error { background: #b91c1c; }
 
 /* Skeleton */
-.skeleton { background: linear-gradient(90deg, #efece6 25%, #f7f5f2 50%, #efece6 75%); background-size: 200% 100%; border-radius: 8px; }
+.skeleton { background: linear-gradient(90deg, var(--bg-hover) 25%, var(--bg-subtle) 50%, var(--bg-hover) 75%); background-size: 200% 100%; border-radius: 8px; }
 .skeleton-title { height: 28px; width: 220px; margin-bottom: 18px; }
 .skeleton-card { height: 100px; margin-bottom: 16px; }
 .skeleton-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }

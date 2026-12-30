@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/yashrajsd/pissel/internal/speech"
 	"image"
 	"image/color"
 	"runtime"
@@ -66,6 +67,7 @@ const (
 	btnToggleDev   = 2015
 	btnToggleAI    = 2016
 	btnRecapture   = 2017
+	btnListen      = 2018
 )
 
 type winRect struct {
@@ -122,6 +124,7 @@ type bitmapInfoHeader struct {
 }
 
 type resultWindowState struct {
+	reading     uint64
 	service     *Service
 	record      *CaptureRecord
 	onRecapture func()
@@ -197,7 +200,7 @@ func ShowResultWindow(ctx context.Context, service *Service, rec *CaptureRecord,
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := syscall.UTF16PtrFromString("PixelToStructureResultWindow")
-	title, _ := syscall.UTF16PtrFromString("Pixel to Structure — Result Preview")
+	title, _ := syscall.UTF16PtrFromString("Pissel — Result Preview")
 
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
@@ -229,7 +232,7 @@ func ShowResultWindow(ctx context.Context, service *Service, rec *CaptureRecord,
 
 	st.editHwnd, _, _ = procCreateWindowExW.Call(
 		0, uintptr(unsafe.Pointer(editCls)), 0,
-		wsChild|wsVisible|wsBorder|wsVScroll|wsHScroll|esMultiline|esReadOnly|esAutoVScroll|esAutoHScroll,
+		wsChild|wsVisible|wsBorder|esMultiline|esReadOnly|esAutoVScroll,
 		0, 0, 100, 100, hwnd, 0, hInst, 0,
 	)
 	st.statusHwnd, _, _ = procCreateWindowExW.Call(
@@ -259,6 +262,7 @@ func ShowResultWindow(ctx context.Context, service *Service, rec *CaptureRecord,
 		{btnToggleDev, "Dev Mode"},
 		{btnToggleAI, "AI"},
 		{btnRecapture, "New Capture"},
+		{btnListen, "Listen"},
 	}
 	for _, b := range btns {
 		lbl, _ := syscall.UTF16PtrFromString(b.label)
@@ -288,11 +292,16 @@ func ShowResultWindow(ctx context.Context, service *Service, rec *CaptureRecord,
 		}
 	}()
 
+	var wheel int
 	var msg winMsg
 	for {
 		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ret) <= 0 {
 			break
+		}
+		if msg.message == 0x20a && st.editHwnd != 0 {
+			scrollEdit(st.editHwnd, msg.wParam, &wheel)
+			continue
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
@@ -327,7 +336,7 @@ func (s *resultWindowState) layoutChildren() {
 
 	bx := 12
 	by := h - 38
-	for _, id := range []int{btnCopyMD, btnCopyJSON, btnSaveMD, btnSaveJSON, btnToggleDev, btnToggleAI, btnRecapture} {
+	for _, id := range []int{btnCopyMD, btnCopyJSON, btnSaveMD, btnSaveJSON, btnToggleDev, btnToggleAI, btnRecapture, btnListen} {
 		bw := 96
 		if id == btnRecapture {
 			bw = 110
@@ -477,6 +486,14 @@ func resultWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		case btnTabMarkdown, btnTabJSON, btnTabElements, btnTabEnhanced:
 			s.activeTab = int(wParam & 0xFFFF)
 			s.refreshContent()
+		case btnListen:
+			if s.reading != 0 {
+				s.service.Speech.Stop(s.reading)
+			} else {
+				s.reading = s.service.Speech.Start(speech.Text(s.record.PlainText), s.service.SpeechOptions(""))
+				setWindowText(s.buttons[btnListen], "Stop")
+				user32.NewProc("SetTimer").Call(hwnd, 42, 180, 0)
+			}
 		case btnCopyMD:
 			_ = s.service.CopyMarkdown(s.record)
 		case btnCopyJSON:
@@ -501,10 +518,24 @@ func resultWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		return 0
+	case 0x113:
+		if wParam == 42 {
+			st := s.service.Speech.Status()
+			if st.ID != s.reading || !st.Active {
+				if st.ID == s.reading && st.Error != "" {
+					setWindowText(s.statusHwnd, st.Error)
+				}
+				s.reading = 0
+				setWindowText(s.buttons[btnListen], "Listen")
+				user32.NewProc("KillTimer").Call(hwnd, 42)
+			}
+		}
+		return 0
 	case wmClose:
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
+		s.service.Speech.Stop(s.reading)
 		procPostQuitMessage.Call(0)
 		return 0
 	}
@@ -567,4 +598,13 @@ func imageToBGRA(img image.Image) ([]byte, int, int) {
 		}
 	}
 	return out, w, h
+}
+
+// Preserve partial wheel deltas from precision touchpads between messages.
+func scrollEdit(hwnd, wParam uintptr, pending *int) {
+	*pending += int(int16(wParam >> 16))
+	if lines := *pending / 40; lines != 0 {
+		*pending %= 40
+		procSendMessageW.Call(hwnd, 0xb6, 0, uintptr(-lines)) // EM_LINESCROLL
+	}
 }

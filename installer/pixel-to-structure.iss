@@ -1,7 +1,7 @@
-; Inno Setup 6 installer script for Pixel to Structure
+; Inno Setup 6 installer script for Pissel
 ; Compile with: iscc installer\pixel-to-structure.iss
 
-#define MyAppName "Pixel to Structure"
+#define MyAppName "Pissel"
 #define MyAppVersion "0.1.0"
 #define MyAppExeName "pixel.exe"
 

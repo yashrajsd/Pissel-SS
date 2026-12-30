@@ -26,7 +26,7 @@ const (
 	runValueName  = "PixelToStructure"
 )
 
-// IsAutoStartEnabled checks whether Pixel to Structure is configured to launch at Windows sign-in.
+// IsAutoStartEnabled checks whether Pissel is configured to launch at Windows sign-in.
 func IsAutoStartEnabled() bool {
 	keyPath, _ := syscall.UTF16PtrFromString(runKeyPath)
 	valName, _ := syscall.UTF16PtrFromString(runValueName)

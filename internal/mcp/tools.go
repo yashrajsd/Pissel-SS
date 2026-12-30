@@ -17,7 +17,7 @@ type ToolDefinition struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// ToolDefinitions returns the 6 scoped tools exposed by Pixel to Structure.
+// ToolDefinitions returns the 6 scoped tools exposed by Pissel.
 // No arbitrary filesystem or shell execution tools are exposed.
 func ToolDefinitions() []ToolDefinition {
 	return []ToolDefinition{
@@ -139,7 +139,7 @@ func (m *Manager) callTool(ctx context.Context, clientName, name string, rawArgs
 	case "get_selected_region":
 		snap := m.provider.LastSnapshot()
 		if snap == nil || snap.Document == nil {
-			return nil, errors.New("no capture available yet; capture a screen region in Pixel to Structure first")
+			return nil, errors.New("no capture available yet; capture a screen region in Pissel first")
 		}
 		payload := map[string]any{
 			"id":            snap.ID,
@@ -155,7 +155,7 @@ func (m *Manager) callTool(ctx context.Context, clientName, name string, rawArgs
 	case "get_last_capture":
 		snap := m.provider.LastSnapshot()
 		if snap == nil || snap.Document == nil {
-			return nil, errors.New("no capture available yet; capture a screen region in Pixel to Structure first")
+			return nil, errors.New("no capture available yet; capture a screen region in Pissel first")
 		}
 		return formatSnapshotResponse(snap, "both"), nil
 
@@ -168,7 +168,7 @@ func (m *Manager) callTool(ctx context.Context, clientName, name string, rawArgs
 		}
 		snap := m.provider.LastSnapshot()
 		if snap == nil || snap.Document == nil {
-			return nil, errors.New("no capture available yet; capture a screen region in Pixel to Structure first")
+			return nil, errors.New("no capture available yet; capture a screen region in Pissel first")
 		}
 		switch strings.ToLower(strings.TrimSpace(args.Format)) {
 		case "markdown", "md":
@@ -182,7 +182,7 @@ func (m *Manager) callTool(ctx context.Context, clientName, name string, rawArgs
 	case "get_capture_metadata":
 		snap := m.provider.LastSnapshot()
 		if snap == nil || snap.Document == nil {
-			return nil, errors.New("no capture available yet; capture a screen region in Pixel to Structure first")
+			return nil, errors.New("no capture available yet; capture a screen region in Pissel first")
 		}
 		doc := snap.Document
 		counts := make(map[string]int)

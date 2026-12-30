@@ -34,14 +34,15 @@ type pendingApproval struct {
 	ch  chan bool
 }
 
-// Server serves the embedded light-themed Pixel -> Structure desktop frontend
+// Server serves the embedded Pissel desktop frontend
 // and exposes a localhost-only token-protected REST + SSE API backed by app.Service.
 type Server struct {
-	svc          *app.Service
-	frontendFS   fs.FS
-	logger       *slog.Logger
-	token        string
-	requestDebug func() bool
+	svc              *app.Service
+	frontendFS       fs.FS
+	logger           *slog.Logger
+	token            string
+	requestDebug     func() bool
+	requestTranslate func() bool
 
 	mu         sync.Mutex
 	httpServer *http.Server
@@ -72,7 +73,8 @@ func NewServer(svc *app.Service, frontendFS fs.FS, logger *slog.Logger) *Server 
 }
 
 // SetDebugHandler connects the authenticated UI to the tray before Start.
-func (s *Server) SetDebugHandler(fn func() bool) { s.requestDebug = fn }
+func (s *Server) SetDebugHandler(fn func() bool)     { s.requestDebug = fn }
+func (s *Server) SetTranslateHandler(fn func() bool) { s.requestTranslate = fn }
 
 // URL returns the authenticated localhost URL to open in the desktop app window.
 func (s *Server) URL() string {
@@ -107,10 +109,22 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	mux.HandleFunc("/api/", s.handleAPI)
 	if s.frontendFS != nil {
 		fileServer := http.FileServer(http.FS(s.frontendFS))
+		index, indexErr := fs.ReadFile(s.frontendFS, "index.html")
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			// Inject no-cache during upgrades & serve SPA index cleanly.
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("X-Frame-Options", "DENY")
+			// Match the first paint to the saved palette before the state request returns.
+			if r.URL.Path == "/" && indexErr == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				html := string(index)
+				if s.svc.Config().Theme == "light" {
+					html = strings.Replace(html, "data-theme=\"dark\"", "data-theme=\"light\"", 1)
+				}
+				w.Write([]byte(html))
+				return
+			}
 			fileServer.ServeHTTP(w, r)
 		})
 	}
@@ -216,6 +230,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
 
 	switch {
+	case path == "/speech":
+		s.speech(w, r)
+	case strings.HasPrefix(path, "/notebooks/"):
+		s.notebooks(w, r, strings.TrimPrefix(path, "/notebooks/"))
 	case path == "/destinations" && r.Method == http.MethodGet:
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, handoff.List())
@@ -259,12 +277,16 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleState(w)
 	case path == "/events" && r.Method == http.MethodGet:
 		s.handleEvents(w, r)
-	case path == "/debug" && r.Method == http.MethodPost:
+	case (path == "/debug" || path == "/translate") && r.Method == http.MethodPost:
 		if !s.svc.Config().Explain.Enabled {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Enable Screen Explain in Settings first."})
 			return
 		}
-		if s.requestDebug == nil || !s.requestDebug() {
+		handler := s.requestDebug
+		if path == "/translate" {
+			handler = s.requestTranslate
+		}
+		if handler == nil || !handler() {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The tray is not ready. Try again shortly."})
 			return
 		}
@@ -342,24 +364,26 @@ func (s *Server) handleState(w http.ResponseWriter) {
 	cfg.AutoStartWindows = settings.IsAutoStartEnabled() || cfg.AutoStartWindows
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":             app.Version,
-		"config":              cfg,
-		"ocr_status":          s.svc.OCRStatus(),
-		"ocr_active_engine":   s.svc.OCRManager().ActiveID(),
-		"ocr_active_config":   s.svc.OCRManager().ActiveConfig(),
-		"ocr_hardware":        s.svc.OCRManager().Hardware(),
-		"ocr_engines":         s.svc.OCRManager().ListEngines(),
-		"ocr_models":          s.svc.OCRManager().ListModels(),
-		"ocr_runtime":         s.svc.OCRManager().PaddleRuntimeStatus(),
-		"ocr_restore_warning": s.svc.OCRManager().RestoreWarning(),
-		"ocr_storage":         s.svc.OCRManager().Installer().StorageSummary(),
-		"ocr_diagnostics":     s.svc.OCRManager().Diagnostics().List(),
-		"mcp":                 s.svc.MCP().Status(),
-		"integrations":        s.svc.Integrations().List(),
-		"history":             s.svc.History(),
-		"last_capture":        s.svc.LastResult(),
-		"activity":            s.svc.Activity(),
-		"pending_approvals":   pending,
+		"study_pending":        s.svc.StudyStatus().Pending != "",
+		"version":              app.Version,
+		"config":               cfg,
+		"ocr_status":           s.svc.OCRStatus(),
+		"ocr_active_engine":    s.svc.OCRManager().ActiveID(),
+		"ocr_active_config":    s.svc.OCRManager().ActiveConfig(),
+		"ocr_hardware":         s.svc.OCRManager().Hardware(),
+		"speech_gpu_available": s.svc.SpeechGPUAvailable(),
+		"ocr_engines":          s.svc.OCRManager().ListEngines(),
+		"ocr_models":           s.svc.OCRManager().ListModels(),
+		"ocr_runtime":          s.svc.OCRManager().PaddleRuntimeStatus(),
+		"ocr_restore_warning":  s.svc.OCRManager().RestoreWarning(),
+		"ocr_storage":          s.svc.OCRManager().Installer().StorageSummary(),
+		"ocr_diagnostics":      s.svc.OCRManager().Diagnostics().List(),
+		"mcp":                  s.svc.MCP().Status(),
+		"integrations":         s.svc.Integrations().List(),
+		"history":              s.svc.History(),
+		"last_capture":         s.svc.LastResult(),
+		"activity":             s.svc.Activity(),
+		"pending_approvals":    pending,
 	})
 }
 
@@ -517,8 +541,8 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 	case action == "debug" && r.Method == http.MethodPost:
 		w.Header().Set("Cache-Control", "no-store")
 		cfg := s.svc.Config().Explain
-		var consent struct{ Provider, Model string }
-		if !cfg.Enabled || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&consent) != nil || consent.Provider != cfg.Provider || consent.Model != cfg.Model {
+		var consent struct{ Provider, Model, Input, Text string }
+		if !cfg.Enabled || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&consent) != nil || consent.Provider != cfg.Provider || consent.Model != cfg.Model {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Check Screen Explain settings and confirm the current provider."})
 			return
 		}
@@ -527,7 +551,17 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		report, err := cfg.Debug(r.Context(), rec.Image, key)
+		mode := s.svc.Config().CaptureInput
+		if (mode != "ask" && mode != consent.Input) || (consent.Input != "image" && consent.Input != "ocr") {
+			writeJSON(w, 400, map[string]string{"error": "Choose the current debug input mode."})
+			return
+		}
+		var report string
+		if consent.Input == "ocr" {
+			report, err = cfg.DebugText(r.Context(), consent.Text, key)
+		} else {
+			report, err = cfg.Debug(r.Context(), rec.Image, key)
+		}
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
@@ -535,7 +569,7 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 		writeJSON(w, http.StatusOK, map[string]string{"report": report, "prompt": ai.DebugPrompt(report)})
 	case action == "send-to-ai" && r.Method == http.MethodPost:
 		// Copies structured context cleanly for immediate paste while noting live MCP availability.
-		prompt := fmt.Sprintf("# Context from Pixel to Structure (%dx%d px)\n\n%s", rec.Document.Width, rec.Document.Height, rec.Markdown)
+		prompt := fmt.Sprintf("# Context from Pissel (%dx%d px)\n\n%s", rec.Document.Width, rec.Document.Height, rec.Markdown)
 		if err := s.svc.CopyText(prompt); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -586,7 +620,7 @@ func (s *Server) handleIntegrationRoutes(w http.ResponseWriter, r *http.Request,
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		s.svc.RecordActivity("integration", fmt.Sprintf("Removed Pixel from %s config", id))
+		s.svc.RecordActivity("integration", fmt.Sprintf("Removed Pissel from %s config", id))
 		writeJSON(w, http.StatusOK, s.svc.Integrations().List())
 	case action == "test" && r.Method == http.MethodPost:
 		res := s.svc.Integrations().TestConnection(r.Context(), id)
@@ -654,12 +688,12 @@ func (s *Server) handleVisionSetup(w http.ResponseWriter, r *http.Request, test 
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
-	models, err := ai.VisionModels(r.Context(), in.Provider, in.Key)
+	models, info, err := ai.VisionCatalog(r.Context(), in.Provider, in.Key)
 	if err != nil {
 		bad(err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+	writeJSON(w, http.StatusOK, map[string]any{"models": models, "model_info": info})
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
@@ -683,19 +717,17 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		bad("Turn off Screen Explain and clear the key field before removing a key.")
 		return
 	}
+	var saveKey func() error
 	if input.Remove || input.Key != "" {
-		if err := ai.SaveVisionKey(c.Provider, input.Key, input.Remove); err != nil {
-			bad(err.Error())
-			return
-		}
+		saveKey = func() error { return ai.SaveVisionKey(c.Provider, input.Key, input.Remove) }
 	} else if c.Enabled {
 		if _, err := ai.VisionKey(c.Provider); err != nil {
 			bad(err.Error())
 			return
 		}
 	}
-	if err := s.svc.UpdateConfig(r.Context(), next); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if err := s.svc.SaveSettings(r.Context(), next, saveKey); err != nil {
+		bad(err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, s.svc.Config())

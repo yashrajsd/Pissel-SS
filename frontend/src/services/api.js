@@ -25,6 +25,9 @@ async function request(path, options = {}) {
 
 export const api = {
   token: sessionToken,
+  voices: () => request("/speech?voices"),
+  speech: body => request("/speech",body ? {method:"POST",body,keepalive:Boolean(body.Stop)} : {}),
+  notebooks: (path, body) => request("/notebooks/" + path, body ? { method: "POST", body } : {}),
   thumbnailURL: (id) => `/api/captures/${encodeURIComponent(id)}/thumbnail?token=${encodeURIComponent(sessionToken)}`,
   imageURL: (id) => `/api/captures/${encodeURIComponent(id)}/image?token=${encodeURIComponent(sessionToken)}`,
   selectedChat: () => request("/destinations/chat"),
@@ -33,8 +36,9 @@ export const api = {
   destinations: () => request("/destinations"),
   activate: id => request("/destinations/activate", { method: "POST", body: { id } }),
   getState: () => request("/state"),
+  startTranslate: () => request("/translate", { method: "POST" }),
   startDebug: () => request("/debug", { method: "POST" }),
-  debugCapture: (id, { provider, model }, signal) => request(`/captures/${encodeURIComponent(id)}/debug`, { method: "POST", body: { provider, model }, signal }),
+  debugCapture: (id, { provider, model, input, text }, signal) => request(`/captures/${encodeURIComponent(id)}/debug`, { method: "POST", body: { provider, model, input, text }, signal }),
   triggerCapture: () => request("/capture", { method: "POST" }),
   copyCapture: (id, format) => request(`/captures/${encodeURIComponent(id)}/copy`, { method: "POST", body: { format } }),
   saveCapture: (id, format) => request(`/captures/${encodeURIComponent(id)}/save`, { method: "POST", body: { format } }),

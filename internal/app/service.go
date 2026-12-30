@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/yashrajsd/pissel/internal/speech"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +26,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/integration"
 	"github.com/yashrajsd/pissel/internal/layout"
 	"github.com/yashrajsd/pissel/internal/mcp"
+	"github.com/yashrajsd/pissel/internal/notebook"
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
 	"github.com/yashrajsd/pissel/pkg/models"
@@ -66,33 +69,38 @@ type Notifier interface {
 // Service coordinates capture, OCR pipeline, export, clipboard, MCP server,
 // IDE integrations, history, notifications, and config.
 type Service struct {
-	Chat         handoff.Router
-	mu           sync.RWMutex
-	cfg          Config
-	cfgPath      string
-	logger       *slog.Logger
-	capturer     document.CaptureProvider
-	ocrMgr       *ocr.Manager
-	pipeline     *document.Pipeline
-	mdExporter   *export.MarkdownExporter
-	jsExporter   *export.JSONExporter
-	clipboard    document.ClipboardService
-	notifier     Notifier
-	mcpMgr       *mcp.Manager
-	integrations *integration.Manager
-	switchMu     sync.Mutex
-	captureMu    sync.Mutex
-	capturing    atomic.Bool
-	ocrStatus    string
-	seq          atomic.Int64
-	last         *CaptureRecord
-	history      []*CaptureRecord
-	activity     []ActivityEntry
-	subMu        sync.Mutex
-	subs         map[chan ServiceEvent]struct{}
+	Speech           speech.Player
+	speechWarmCancel context.CancelFunc
+	settingsMu       sync.Mutex
+	Books            *notebook.Store
+	study            studySession
+	Chat             handoff.Router
+	mu               sync.RWMutex
+	cfg              Config
+	cfgPath          string
+	logger           *slog.Logger
+	capturer         document.CaptureProvider
+	ocrMgr           *ocr.Manager
+	pipeline         *document.Pipeline
+	mdExporter       *export.MarkdownExporter
+	jsExporter       *export.JSONExporter
+	clipboard        document.ClipboardService
+	notifier         Notifier
+	mcpMgr           *mcp.Manager
+	integrations     *integration.Manager
+	switchMu         sync.Mutex
+	captureMu        sync.Mutex
+	capturing        atomic.Bool
+	ocrStatus        string
+	seq              atomic.Int64
+	last             *CaptureRecord
+	history          []*CaptureRecord
+	activity         []ActivityEntry
+	subMu            sync.Mutex
+	subs             map[chan ServiceEvent]struct{}
 }
 
-// NewService wires up the default Windows-first Pixel to Structure application service.
+// NewService wires up the default Windows-first Pissel application service.
 func NewService(cfg Config, cfgPath string, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = NewLogger(cfg.LogLevel, os.Stderr)
@@ -113,6 +121,7 @@ func NewService(cfg Config, cfgPath string, logger *slog.Logger) *Service {
 		logger.Warn("ocr startup restoration warning", "detail", warn)
 	}
 	s := &Service{
+		Books:    notebook.New(filepath.Join(filepath.Dir(cfgPath), "notebooks")),
 		cfg:      cfg,
 		cfgPath:  cfgPath,
 		logger:   logger,
@@ -208,6 +217,13 @@ func (s *Service) OCRManager() *ocr.Manager { return s.ocrMgr }
 
 // Close gracefully disposes loaded OCR engine resources (e.g., sidecar processes).
 func (s *Service) Close() error {
+	s.settingsMu.Lock()
+	if s.speechWarmCancel != nil {
+		s.speechWarmCancel()
+	}
+	s.settingsMu.Unlock()
+	s.Speech.Stop(s.Speech.Status().ID)
+	speech.ReleaseGPU()
 	if s.ocrMgr != nil {
 		return s.ocrMgr.Close()
 	}
@@ -325,15 +341,17 @@ func (s *Service) Subscribe() (<-chan ServiceEvent, func()) {
 }
 
 // Broadcast sends an event non-blockingly to all active UI subscribers.
-func (s *Service) Broadcast(evt ServiceEvent) {
+func (s *Service) Broadcast(evt ServiceEvent) (delivered bool) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	for ch := range s.subs {
 		select {
 		case ch <- evt:
+			delivered = true
 		default:
 		}
 	}
+	return delivered
 }
 
 // RecordActivity appends a real timestamped event to the in-memory activity ring buffer.
@@ -462,7 +480,7 @@ func (s *Service) TriggerCapture(ctx context.Context) (*CaptureRecord, error) {
 		}
 		s.setOCRStatus("error", err.Error())
 		s.RecordActivity("error", "Capture failed: "+err.Error())
-		s.notify("Pixel to Structure", "Capture failed: "+err.Error())
+		s.notify("Pissel", "Capture failed: "+err.Error())
 		return nil, err
 	}
 
@@ -480,7 +498,7 @@ func (s *Service) TriggerCapture(ctx context.Context) (*CaptureRecord, error) {
 	if err != nil {
 		s.setOCRStatus("error", err.Error())
 		s.RecordActivity("error", "OCR processing failed: "+err.Error())
-		s.notify("Pixel to Structure", "Processing failed: "+err.Error())
+		s.notify("Pissel", "Processing failed: "+err.Error())
 		return nil, err
 	}
 
@@ -488,14 +506,14 @@ func (s *Service) TriggerCapture(ctx context.Context) (*CaptureRecord, error) {
 	if cfg.AutoCopy {
 		if err := s.CopyDefaultFormat(rec); err != nil {
 			s.logger.Warn("clipboard copy failed", "err", err)
-			s.notify("Pixel to Structure", "Extracted text, but clipboard copy failed: "+err.Error())
+			s.notify("Pissel", "Extracted text, but clipboard copy failed: "+err.Error())
 		} else if cfg.NotifyOnCopy {
 			fmtLabel := "Markdown"
 			if cfg.DefaultFormat == FormatJSON {
 				fmtLabel = "JSON"
 			}
 			s.notify(
-				"Pixel to Structure",
+				"Pissel",
 				fmt.Sprintf("Copied %s (%d elements, %d ms)", fmtLabel, len(rec.Document.Elements), rec.Document.Metadata.TotalDurationMs),
 			)
 		}
@@ -712,16 +730,58 @@ func (s *Service) ClaimExplainIntro() (bool, error) {
 // UpdateConfig replaces user configuration, rebinds live managers, applies Windows startup
 // preference when requested, and persists config.json atomically.
 func (s *Service) UpdateConfig(ctx context.Context, next Config) error {
+	return s.SaveSettings(ctx, next, nil)
+}
+
+// SaveSettings checks Windows shortcuts before writing credentials or preferences.
+func (s *Service) SaveSettings(ctx context.Context, next Config, saveKey func() error) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	next.Normalize()
-	var prev Config
+	if err := next.ValidateShortcuts(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	prev := s.cfg
+	binder, live := s.notifier.(interface{ applyShortcuts(Config) error })
+	s.mu.RUnlock()
+	changed := live && prev.shortcuts() != next.shortcuts()
+	if changed {
+		if err := binder.applyShortcuts(next); err != nil {
+			return err
+		}
+	}
+	rollback := func(err error) error {
+		if changed {
+			if restore := binder.applyShortcuts(prev); restore != nil {
+				return fmt.Errorf("%w. Could not restore shortcuts: %v", err, restore)
+			}
+		}
+		return err
+	}
+	if saveKey != nil {
+		if err := saveKey(); err != nil {
+			return rollback(err)
+		}
+	}
 	s.mu.Lock()
-	prev = s.cfg
-	next.ExplainIntroSeen = prev.ExplainIntroSeen || next.Explain.Enabled
+	next.ExplainIntroSeen = s.cfg.ExplainIntroSeen || next.Explain.Enabled
+	if s.cfgPath != "" {
+		if err := SaveConfig(s.cfgPath, next); err != nil {
+			s.mu.Unlock()
+			return rollback(err)
+		}
+	}
 	s.cfg = next
 	s.pipeline.AI = BuildAIProvider(next.AI)
-	path := s.cfgPath
 	s.mu.Unlock()
 
+	if prev.SpeechGPU != next.SpeechGPU || prev.SpeechVoice != next.SpeechVoice {
+		s.refreshSpeechGPU()
+	}
 	s.mcpMgr.SetPort(next.MCP.Port)
 	if next.AutoStartWindows != prev.AutoStartWindows {
 		if exe, err := os.Executable(); err == nil {
@@ -731,11 +791,6 @@ func (s *Service) UpdateConfig(ctx context.Context, next Config) error {
 		}
 	}
 
-	if path != "" {
-		if err := SaveConfig(path, next); err != nil {
-			return err
-		}
-	}
 	s.RecordActivity("settings", "Settings saved")
 	s.Broadcast(ServiceEvent{Type: "config_updated", Payload: next})
 	return nil

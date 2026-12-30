@@ -23,7 +23,7 @@ import (
 var embeddedPaddleSidecarScript []byte
 
 // Mutually compatible pinned package specs for PaddleOCR 3.x on Windows x64 Python 3.10–3.12 (CPU).
-// Pixel to Structure NEVER downloads or installs Python automatically.
+// Pissel NEVER downloads or installs Python automatically.
 const (
 	paddleCPUIndexURL         = "https://www.paddlepaddle.org.cn/packages/stable/cpu/"
 	paddlePaddlePinnedVersion = "3.0.0"

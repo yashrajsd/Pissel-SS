@@ -1,3 +1,4 @@
+import { bindSpeech } from "../components/speech.js";
 import { selectDestination } from "./route.js";
 import { api } from "../services/api.js";
 import { escapeHTML, openModal, showToast } from "./ui.js";
@@ -26,35 +27,53 @@ export async function startDebug(state, actions, capture) {
     return;
   }
 
-  const controller = new AbortController();
+  const pref = state.config.capture_input || "ask";
+  function review(input) {
+    const ocr = input === "ocr";
+    const controller = new AbortController();
+    const label = ocr ? "Send text" : "Analyze error";
+    openModal({
+      title: ocr ? "Review OCR text" : "Debug this capture?",
+      bodyHTML: `<div class="debug-review">
+        ${ocr ? '<textarea aria-label="Edit extracted text" maxlength="256000" spellcheck="false"></textarea>' :
+          `<img src="${escapeHTML(api.imageURL(capture.id))}" alt="Image to analyze">`}
+        <p>Send ${ocr ? "only this text" : "this image"} to <strong>${escapeHTML(cfg.provider)} &middot; ${escapeHTML(cfg.model)}</strong>? Remove secrets first.</p>
+        <div role="status"></div></div>`,
+      onClose: () => controller.abort(),
+      footerButtons: [{ label, className:"btn-primary", onClick:async (close,button)=>{
+        const status = document.querySelector(".debug-review [role=status]");
+        const editor = document.querySelector(".debug-review textarea");
+        if (ocr && !editor.value.trim()) {status.textContent="Enter the error text first.";return false;}
+        button.disabled=true;
+        if (editor) editor.readOnly=true;
+        status.textContent="Analyzing...";
+        try {
+          const result=await api.debugCapture(capture.id,{...cfg,input,text:editor?.value},controller.signal);
+          if (!controller.signal.aborted && button.isConnected) {
+            close();
+            showDiagnosis(result,actions,state);
+          }
+        } catch(err) {
+          if (!controller.signal.aborted) {
+            status.textContent=err.message;
+            button.disabled=false;
+            if(editor) editor.readOnly=false;
+          }
+        }
+        return false;
+      }}],
+    });
+    if (ocr) {
+      const editor=document.querySelector(".debug-review textarea");
+      editor.value=capture.plain_text || "";
+      editor.focus();
+    }
+  }
+  if (pref==="image" || pref==="ocr") return review(pref);
   openModal({
-    title: "Debug this capture?",
-    bodyHTML: `<div class="debug-review">
-      <img src="${escapeHTML(api.imageURL(capture.id))}" alt="Image to analyze">
-      <p>Send this image to <strong>${escapeHTML(cfg.provider)} &middot; ${escapeHTML(cfg.model)}</strong> for diagnosis? Check for secrets first. Cloud requests may cost money.</p>
-      <div role="status"></div>
-    </div>`,
-    onClose: () => controller.abort(),
-    footerButtons: [{ label: "Analyze error", className: "btn-primary", onClick: async (close, button) => {
-      const status = document.querySelector(".debug-review [role=status]");
-      button.disabled = true;
-      button.textContent = "Analyzing…";
-      status.textContent = "Reading the trace and checking likely causes…";
-      try {
-        const result = await api.debugCapture(capture.id, cfg, controller.signal);
-        if (!controller.signal.aborted && button.isConnected) {
-          close();
-          showDiagnosis(result, actions, state);
-        }
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          status.textContent = err.message;
-          button.textContent = "Try again";
-          button.disabled = false;
-        }
-      }
-      return false;
-    }}],
+    title:"Debug capture",
+    bodyHTML:"<p>Review extracted text or use the screenshot for visual context.</p>",
+    footerButtons:[{label:"OCR + AI",onClick:()=>review("ocr")},{label:"AI",onClick:()=>review("image")}],
   });
 }
 
@@ -65,6 +84,7 @@ function showDiagnosis({ report, prompt }, actions, state) {
       <div class="tabs" aria-label="Debug output">
         <button type="button" class="tab-btn active" aria-pressed="true">Diagnosis</button>
         <button type="button" class="tab-btn" aria-pressed="false">Fix prompt</button>
+        <button type="button" class="btn btn-sm" id="listen-debug">Listen</button>
       </div>
       <pre></pre>
       <textarea aria-label="Edit the prompt before copying" spellcheck="false" hidden></textarea>
@@ -89,6 +109,7 @@ function showDiagnosis({ report, prompt }, actions, state) {
   const root = document.querySelector(".debug-result");
   const output = root.querySelector("pre");
   const editor = root.querySelector("textarea");
+  bindSpeech(root.querySelector("#listen-debug"),()=>({Text:editor.hidden ? report : editor.value}));
   // Model output is untrusted. Style only the known headings using text nodes.
   const heading = /^(?:\*\*)?(Evidence|Likely root cause|Suggested fix|Verification):?(?:\*\*)?$/i;
   report.split("\n").forEach((line, index) => {

@@ -58,32 +58,47 @@ type OCRConfig struct {
 	ModelsDir    string `json:"models_dir,omitempty"`
 }
 
-// Config holds user-configurable settings for Pixel to Structure.
+// Config holds user-configurable settings for Pissel.
 type Config struct {
-	Hotkey           string                     `json:"hotkey"`
-	DefaultFormat    ExportFormat               `json:"default_format"`
-	AutoCopy         bool                       `json:"auto_copy"`
-	ShowResultWindow bool                       `json:"show_result_window"`
-	DeveloperMode    bool                       `json:"developer_mode"`
-	OCRLanguage      string                     `json:"ocr_language"` // legacy alias kept in sync
-	OCR              OCRConfig                  `json:"ocr"`
-	Preprocess       document.PreprocessOptions `json:"preprocess"`
-	ExplainIntroSeen bool                       `json:"explain_intro_seen"`
-	Explain          ai.ExplainConfig           `json:"explain"`
-	AI               AIConfig                   `json:"ai"`
-	MCP              MCPConfig                  `json:"mcp"`
-	Theme            string                     `json:"theme"` // "light" default
-	AutoStartWindows bool                       `json:"auto_start_windows"`
-	ReducedMotion    bool                       `json:"reduced_motion"`
-	LogLevel         string                     `json:"log_level"`
-	NotifyOnCopy     bool                       `json:"notify_on_copy"`
-	SaveScreenshots  bool                       `json:"save_screenshots"` // always false by default
+	NoteMode          string                     `json:"note_mode"`
+	Hotkey            string                     `json:"hotkey"`
+	ExplainHotkey     string                     `json:"explain_hotkey"`
+	DebugHotkey       string                     `json:"debug_hotkey"`
+	TranslateHotkey   string                     `json:"translate_hotkey"`
+	TranslateLanguage string                     `json:"translate_language"`
+	StudyHotkey       string                     `json:"study_hotkey"`
+	DefaultFormat     ExportFormat               `json:"default_format"`
+	AutoCopy          bool                       `json:"auto_copy"`
+	ShowResultWindow  bool                       `json:"show_result_window"`
+	DeveloperMode     bool                       `json:"developer_mode"`
+	OCRLanguage       string                     `json:"ocr_language"` // legacy alias kept in sync
+	OCR               OCRConfig                  `json:"ocr"`
+	Preprocess        document.PreprocessOptions `json:"preprocess"`
+	CaptureInput      string                     `json:"capture_input"`
+	ExplainIntroSeen  bool                       `json:"explain_intro_seen"`
+	Explain           ai.ExplainConfig           `json:"explain"`
+	AI                AIConfig                   `json:"ai"`
+	MCP               MCPConfig                  `json:"mcp"`
+	SpeechGPU         bool                       `json:"speech_gpu"`
+	SpeechVoice       string                     `json:"speech_voice"`
+	Theme             string                     `json:"theme"` // "dark" default
+	AutoStartWindows  bool                       `json:"auto_start_windows"`
+	ReducedMotion     bool                       `json:"reduced_motion"`
+	LogLevel          string                     `json:"log_level"`
+	NotifyOnCopy      bool                       `json:"notify_on_copy"`
+	SaveScreenshots   bool                       `json:"save_screenshots"` // always false by default
 }
 
 // DefaultConfig returns safe, offline-first defaults.
 func DefaultConfig() Config {
 	return Config{
-		Hotkey:           "Ctrl+Shift+X",
+		NoteMode:        "summarizer",
+		CaptureInput:    inputAsk,
+		Hotkey:          "Ctrl+Shift+X",
+		ExplainHotkey:   "Ctrl+Shift+Q",
+		DebugHotkey:     "Ctrl+Alt+Shift+D",
+		StudyHotkey:     "Ctrl+Shift+A",
+		TranslateHotkey: "Ctrl+Alt+T", TranslateLanguage: "English",
 		DefaultFormat:    FormatMarkdown,
 		AutoCopy:         true,
 		ShowResultWindow: false,
@@ -110,7 +125,7 @@ func DefaultConfig() Config {
 			Port:      43817,
 			AutoStart: false,
 		},
-		Theme:           "light",
+		Theme:           "dark",
 		LogLevel:        "info",
 		NotifyOnCopy:    true,
 		SaveScreenshots: false,
@@ -124,6 +139,12 @@ func DefaultConfigPath() (string, error) {
 		return "", fmt.Errorf("resolve user config dir: %w", err)
 	}
 	return filepath.Join(dir, "PixelToStructure", "config.json"), nil
+}
+
+// Older builds always wrote "light", even when no appearance choice was offered.
+type diskConfig struct {
+	Config
+	ThemeSelectable bool `json:"theme_selectable"`
 }
 
 // LoadConfig reads Config from path, returning defaults if the file does not exist.
@@ -141,8 +162,14 @@ func LoadConfig(path string) (Config, error) {
 	}
 	// A saved engine must not inherit the default Paddle model.
 	cfg.OCR = OCRConfig{}
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	cfg.TranslateHotkey = "" // Preserve existing shortcuts when upgrading.
+	saved := diskConfig{Config: cfg}
+	if err := json.Unmarshal(data, &saved); err != nil {
 		return cfg, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	cfg = saved.Config
+	if !saved.ThemeSelectable {
+		cfg.Theme = "dark"
 	}
 	cfg.Normalize()
 	return cfg, nil
@@ -157,7 +184,7 @@ func SaveConfig(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := json.MarshalIndent(diskConfig{Config: cfg, ThemeSelectable: true}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
@@ -174,8 +201,39 @@ func SaveConfig(path string, cfg Config) error {
 
 // Normalize fills in empty or invalid values with safe defaults.
 func (c *Config) Normalize() {
-	if strings.TrimSpace(c.Hotkey) == "" {
-		c.Hotkey = "Ctrl+Shift+X"
+	if c.NoteMode != "developer" && c.NoteMode != "learning" {
+		c.NoteMode = "summarizer"
+	}
+	if c.CaptureInput != inputOCR && c.CaptureInput != inputImage {
+		c.CaptureInput = inputAsk
+	}
+	defaults := DefaultConfig()
+	for field, fallback := range map[*string]string{
+		&c.Hotkey: defaults.Hotkey, &c.ExplainHotkey: defaults.ExplainHotkey, &c.DebugHotkey: defaults.DebugHotkey, &c.StudyHotkey: defaults.StudyHotkey,
+	} {
+		*field = strings.TrimSpace(*field)
+		if *field == "" {
+			*field = fallback
+		}
+	}
+	c.TranslateLanguage = strings.TrimSpace(c.TranslateLanguage)
+	if c.TranslateLanguage == "" || len(c.TranslateLanguage) > 100 || strings.ContainsAny(c.TranslateLanguage, "\r\n\x00") {
+		c.TranslateLanguage = defaults.TranslateLanguage
+	}
+	c.TranslateHotkey = strings.TrimSpace(c.TranslateHotkey)
+	if c.TranslateHotkey == "" {
+		used := map[uintptr]bool{}
+		for _, key := range c.shortcuts() {
+			_, id, _ := key.parse()
+			used[id] = true
+		}
+		for _, combo := range []string{defaults.TranslateHotkey, "Ctrl+Alt+Shift+T", "Ctrl+Alt+Y", "Ctrl+Alt+U", "Ctrl+Alt+I"} {
+			c.TranslateHotkey = combo
+			_, id, _ := c.shortcuts()[4].parse()
+			if !used[id] {
+				break
+			}
+		}
 	}
 	switch ExportFormat(strings.ToLower(string(c.DefaultFormat))) {
 	case FormatJSON:
@@ -227,8 +285,8 @@ func (c *Config) Normalize() {
 	if c.MCP.Port <= 0 || c.MCP.Port > 65535 {
 		c.MCP.Port = 43817
 	}
-	if strings.TrimSpace(c.Theme) == "" {
-		c.Theme = "light"
+	if c.Theme != "light" {
+		c.Theme = "dark"
 	}
 	if strings.TrimSpace(c.LogLevel) == "" {
 		c.LogLevel = "info"
