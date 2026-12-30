@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,15 +13,21 @@ import (
 	"github.com/yashrajsd/pissel/internal/notebook"
 )
 
+const inputLocal = "local"
+
 type StudyStatus struct {
-	Active, Pending, Input string
-	Busy, NewBook          bool
+	Active, Pending, Input     string
+	Busy, NewBook, LocalTarget bool
 }
+
+func (st StudyStatus) NeedsInput() bool { return st.Pending != "" && !st.Busy }
+
 type studySession struct {
 	sync.Mutex
 	StudyStatus
-	selection document.CaptureResult
-	provider  ai.ExplainConfig
+	selection  document.CaptureResult
+	cachedText string
+	provider   ai.ExplainConfig
 }
 
 func (s *Service) StudyStatus() StudyStatus {
@@ -34,6 +41,10 @@ func (s *Service) StudyStatus() StudyStatus {
 }
 
 func (s *Service) PinBook(id string) error {
+	return s.pinBook(id, false)
+}
+
+func (s *Service) pinBook(id string, local bool) error {
 	s.study.Lock()
 	defer s.study.Unlock()
 	if s.study.Busy {
@@ -46,6 +57,7 @@ func (s *Service) PinBook(id string) error {
 	}
 	s.study.provider = s.Config().Explain
 	s.study.Active = id
+	s.study.LocalTarget = local && id != ""
 	return nil
 }
 
@@ -59,6 +71,7 @@ func (s *Service) DiscardStudy(token string) error {
 	s.study.Pending = ""
 	s.study.NewBook = false
 	s.study.selection = document.CaptureResult{}
+	s.study.cachedText = ""
 	return nil
 }
 
@@ -91,7 +104,7 @@ func (s *Service) CaptureStudy(ctx context.Context, shortcut bool) error {
 		s.captureMu.Unlock()
 		return err
 	}
-	mode, bookID, err := chooseNotebook(ctx, res, cfg, books, status.Active, shortcut)
+	mode, bookID, err := chooseNotebook(ctx, res, cfg, books, status.Active, shortcut && !status.LocalTarget)
 	if err != nil {
 		s.captureMu.Unlock()
 		return err
@@ -100,13 +113,13 @@ func (s *Service) CaptureStudy(ctx context.Context, shortcut bool) error {
 		s.captureMu.Unlock()
 		return errors.New("AI settings changed. Capture again")
 	}
-	if bookID != "" && bookID != status.Active {
-		if err := s.PinBook(bookID); err != nil {
+	if bookID != "" && (bookID != status.Active || status.LocalTarget != (mode == inputLocal)) {
+		if err := s.pinBook(bookID, mode == inputLocal); err != nil {
 			s.captureMu.Unlock()
 			return err
 		}
 	}
-	token := s.queueStudy(*res, mode, bookID == "")
+	token := s.queueStudy(*res, mode, bookID == "", "")
 	s.captureMu.Unlock()
 	if bookID != "" {
 		return s.GenerateStudy(ctx, bookID, token, "")
@@ -120,6 +133,9 @@ func (s *Service) GenerateStudy(ctx context.Context, id, token, requested string
 		s.study.Unlock()
 		return errors.New("capture expired or already processing")
 	}
+	if requested == inputLocal {
+		s.study.Input = inputLocal
+	}
 	if s.study.Input == inputAsk {
 		if requested != inputOCR && requested != inputImage {
 			s.study.Unlock()
@@ -130,11 +146,13 @@ func (s *Service) GenerateStudy(ctx context.Context, id, token, requested string
 	s.study.Busy = true
 	selection := s.study.selection
 	img := selection.Image
+	cached := s.study.cachedText
 	mode := s.study.Input
 	s.study.Unlock()
 	defer func() {
 		s.study.Lock()
 		s.study.Busy = false
+		s.study.cachedText = ""
 		s.study.Input = ""
 		s.study.Pending = ""
 		s.study.NewBook = false
@@ -143,6 +161,23 @@ func (s *Service) GenerateStudy(ctx context.Context, id, token, requested string
 	}()
 	b, _, _, err := s.Books.Read(id, "", 0, 0)
 	if err != nil {
+		return err
+	}
+	// Local saves bypass all AI setup, inference and topic checks.
+	if mode == inputLocal {
+		text := strings.TrimSpace(cached)
+		if text == "" {
+			text, err = s.selectionText(ctx, img)
+			if err != nil {
+				return err
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		heading, _, _ := strings.Cut(text, "\n")
+		title := []rune(strings.TrimSpace(heading))
+		_, err = s.Books.Put(b, notebook.Note{Title: string(title[:min(80, len(title))]), Markdown: text, Summary: strings.Join(strings.Fields(text), " "), LocalOnly: true})
 		return err
 	}
 	settings := s.Config()
@@ -202,17 +237,18 @@ func (s *Service) StudyFromHistory(id string) error {
 	if mode != inputOCR && mode != inputImage {
 		mode = inputAsk
 	}
-	s.queueStudy(document.CaptureResult{Image: rec.Image, DPIScale: 1}, mode, false)
+	s.queueStudy(document.CaptureResult{Image: rec.Image, DPIScale: 1}, mode, false, rec.PlainText)
 	return nil
 }
 
-func (s *Service) queueStudy(selection document.CaptureResult, mode string, newBook bool) string {
+func (s *Service) queueStudy(selection document.CaptureResult, mode string, newBook bool, cached string) string {
 	token := notebook.ID()
 	s.study.Lock()
 	s.study.NewBook = newBook
 	s.study.Pending = token
 	s.study.Input = mode
 	s.study.selection = selection
+	s.study.cachedText = cached
 	s.study.Unlock()
 
 	time.AfterFunc(10*time.Minute, func() {

@@ -4,30 +4,28 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pissel</title>
+  <link rel="icon" href="./pissel.ico" type="image/x-icon" />
   <link rel="stylesheet" href="./styles/theme.css" />
   <link rel="stylesheet" href="./styles/workspace.css" />
   <link rel="stylesheet" href="./animations/motion.css" />
   <link rel="stylesheet" href="./styles/notebooks.css" />
   <link rel="stylesheet" href="./styles/appearance.css" />
+  <link rel="stylesheet" href="./styles/sunrise.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <aside class="sidebar" aria-label="Primary navigation">
+    <aside class="sideDock" aria-label="Primary navigation">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="23" height="23" fill="currentColor">
-            <rect x="3" y="3" width="10" height="10" rx="2.5"/><rect x="15" y="4" width="9" height="9" rx="2.5" opacity=".65"/>
-            <rect x="3" y="15" width="10" height="10" rx="2.5" opacity=".8"/><rect x="16" y="16" width="7" height="7" rx="2"/>
-          </svg>
-        </div>
+        <svg class="brand-mark" viewBox="0 0 7 9" width="21" height="27" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+          <path id="pixel-p" fill-rule="evenodd" d="M0 0H6V1H7V5H6V6H2V9H0Z M2 2H5V4H2Z"/>
+        </svg>
         <div>
           <div class="brand-name">Pissel</div>
 
         </div>
       </div>
 
-      <nav class="nav-list" id="nav-list"></nav>
-
+      <nav class="dockNav" id="nav-list" aria-label="Workspace"></nav>
       <fieldset id="note-mode" class="note-mode">
         <legend>Note style</legend>
         <div class="mode-track">
@@ -36,6 +34,7 @@
           <label title="Developer - implementation and verification"><input type="radio" name="note-mode" value="developer"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Developer</span></label>
         </div>
       </fieldset>
+      <nav class="dockNav" id="tools-list" aria-label="Tools and settings"></nav>
       <div class="sidebar-footer">
         <button class="mcp-pill" id="sidebar-mcp-pill" type="button" title="Open Integrations">
           <span class="status-dot" id="sidebar-mcp-dot"></span>

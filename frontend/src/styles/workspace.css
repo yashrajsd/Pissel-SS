@@ -292,7 +292,7 @@ time { flex:none; color:var(--text-muted); margin-left:auto; font-size:12px; fon
   padding:15px 14px 15px 19px; border:1px solid var(--line); border-radius:16px;
   background:var(--tint); color:var(--spark);
 }
-:root[data-theme=dark] .voice-boost { --spark:#98c4ff; --tint:#19283d; --line:#2c4567; }
+:root[data-theme=dark] .voice-boost { --spark:#98c4ff; --tint:var(--bg-surface); --line:var(--border); }
 .voice-boost svg { width:35px; flex:none; color:var(--spark); }
 .voice-boost div { flex:1; }
 .voice-boost strong { font-size:14px; font-weight:600; }

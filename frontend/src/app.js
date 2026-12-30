@@ -1,3 +1,4 @@
+import {renderShell,renderHero} from "./components/shell.js";
 import { renderNotebooks } from "./pages/notebooks.js";
 import { beforeRender } from "./components/motion.js";
 import { showExplainIntro } from "./components/explain-intro.js";
@@ -67,24 +68,8 @@ modePicker.addEventListener("change", async event=>{
 });
 function renderNav() {
   syncMode(state.config.note_mode);
-  const nav = document.getElementById("nav-list");
-  nav.innerHTML = navItems.map((item) => {
-    const badge = item.id === "viewer" && state.history.length ? `<span class="nav-badge">${state.history.length}</span>` : "";
-    return `
-      <button class="nav-item ${state.page === item.id ? "active" : ""}" data-nav="${item.id}" title="${item.label}" aria-label="${item.label}" ${state.page === item.id ? 'aria-current="page"' : ""} type="button">
-        ${item.icon}
-        <span>${item.label}</span>
-        ${badge}
-      </button>
-    `;
-  }).join("");
-  nav.querySelector('[data-nav="viewer"]').after(
-    document.createElement("hr"), modePicker, document.createElement("hr")
-  );
-  nav.querySelectorAll("[data-nav]").forEach((btn) => {
-    btn.addEventListener("click", () => actions.navigate(btn.dataset.nav));
-  });
-
+  renderShell({items:navItems,page:state.page,count:state.history.length,navigate:id=>actions.navigate(id),reduced:state.config.reduced_motion});
+  if(state.page!=="dashboard")renderHero(null);
   const dot = document.getElementById("sidebar-mcp-dot");
   const txt = document.getElementById("sidebar-mcp-text");
   dot.className = `status-dot ${state.mcp?.state || "stopped"}`;
@@ -107,6 +92,7 @@ function renderBanner() {
 }
 
 function renderPage() {
+  if(state.noteEditor && state.page==="notebooks")return;
   document.documentElement.dataset.theme = state.config?.theme === "light" ? "light" : "dark";
   document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
   const root = document.getElementById("page-root");
@@ -155,7 +141,9 @@ function showApprovalModal(req) {
 }
 
 const actions = {
-  navigate(page) {
+  async navigate(page) {
+    if(state.noteEditor && !await state.noteEditor.leave())return false;
+    if(page==="notebooks")state.bookID=null;
     state.page = page;
     renderPage();
   },
@@ -163,8 +151,8 @@ const actions = {
     state.selectedCaptureId = id;
     renderPage();
   },
-  showExplainSettings(enable) {
-    actions.navigate("settings");
+  async showExplainSettings(enable) {
+    if(await actions.navigate("settings")===false)return;
     const section = document.querySelector(".explain-settings");
     if (enable) section.querySelector("[name=explain_enabled]").checked = true;
     section.querySelector("#vision-provider").focus({ preventScroll: true });
@@ -590,7 +578,16 @@ async function init() {
   }).catch(() => {}); // Setup probes again on demand.
   subscribeEvents((evt) => {
     switch (evt.type) {
-      case "setup_ai": actions.showExplainSettings(false);break;
+      case "desktop_ready":
+        document.title = "Pissel";
+        break;
+      case "desktop_focus":
+        window.focus();
+        break;
+      case "setup_ai":
+        window.focus();
+        actions.showExplainSettings(false);
+        break;
       case "speech_gpu":
         state.config.speech_gpu=evt.payload;
         if (evt.payload) document.querySelector(".voice-boost")?.remove();
@@ -603,6 +600,7 @@ async function init() {
         syncMode(evt.payload);
         break;
       case "study_pending":
+        window.focus();
         actions.navigate("notebooks");
         break;
       case "study_error":
@@ -610,9 +608,10 @@ async function init() {
         if (state.page === "notebooks") renderPage();
         break;
       case "study_saved":
-        state.bookID = evt.payload;
+        // A shortcut save should not leave the library or switch the open document.
         showToast("Study note saved", "success");
-        if (state.page === "notebooks") renderPage();
+        if (state.noteEditor && state.noteEditor.book.ID===evt.payload) state.noteEditor.append().catch(err=>showToast(err.message,"error"));
+        else if (state.page === "notebooks") renderPage();
         break;
       case "study_expired":
         if (state.page === "notebooks") renderPage();
@@ -627,9 +626,14 @@ async function init() {
           state.history = [evt.payload, ...state.history.filter((h) => h.id !== evt.payload.id)].slice(0, 20);
           state.selectedCaptureId = evt.payload.id;
           state.ocr_status = "ready";
-          state.page = "viewer";
-          showToast(evt.payload.plain_text?.trim() ? "Capture ready" : "Capture complete", "success");
-          renderPage();
+          if (state.page === "dashboard" || state.page === "viewer") {
+            state.page = "viewer";
+            showToast(evt.payload.plain_text?.trim() ? "Capture ready" : "Capture complete", "success");
+            renderPage();
+          } else {
+            renderBanner();
+            renderNav();
+          }
         }
         break;
       case "mcp_status":

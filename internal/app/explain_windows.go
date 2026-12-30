@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/yashrajsd/pissel/internal/brand"
+
 	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/capture"
 	"github.com/yashrajsd/pissel/internal/document"
@@ -243,7 +245,8 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 	class, _ := syscall.UTF16PtrFromString("PixelScreenExplain")
 	explainClass.Do(func() {
 		cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-		wc := wndClassExW{hInstance: instance, lpszClassName: class, hCursor: cursor, lpfnWndProc: syscall.NewCallback(explainProc)}
+		large, small := brand.Icons()
+		wc := wndClassExW{hIcon: large, hIconSm: small, hInstance: instance, lpszClassName: class, hCursor: cursor, lpfnWndProc: syscall.NewCallback(explainProc)}
 		wc.cbSize = uint32(unsafe.Sizeof(wc))
 		procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	})
@@ -682,15 +685,14 @@ func (t *TrayApp) startStudy() {
 			return
 		}
 		st := s.StudyStatus()
-		if st.Pending != "" && !st.Busy {
-			if s.Broadcast(ServiceEvent{Type: "study_pending"}) {
-				return
-			}
+		if st.NeedsInput() {
 			t.mu.Lock()
 			open := t.openUI
 			t.mu.Unlock()
 			if open != nil {
-				open("")
+				open("study_pending")
+			} else {
+				s.Broadcast(ServiceEvent{Type: "study_pending"})
 			}
 			return
 		}

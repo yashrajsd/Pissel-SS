@@ -74,13 +74,21 @@ func OpenDesktopWindow(url string) error {
 				"--no-default-browser-check",
 			)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-			return cmd.Start()
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			go cmd.Wait()
+			return nil
 		}
 	}
 
 	// Fallback: open in default browser.
 	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
 
 func showSaveDialog(filter, defExt, defaultName string) string {

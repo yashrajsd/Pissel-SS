@@ -10,39 +10,38 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/yashrajsd/pissel/internal/brand"
+
 	"github.com/yashrajsd/pissel/internal/capture"
 	"github.com/yashrajsd/pissel/internal/mcp"
 )
 
 var (
-	user32                 = syscall.NewLazyDLL("user32.dll")
-	shell32                = syscall.NewLazyDLL("shell32.dll")
-	gdi32                  = syscall.NewLazyDLL("gdi32.dll")
-	kernel32               = syscall.NewLazyDLL("kernel32.dll")
-	comdlg32               = syscall.NewLazyDLL("comdlg32.dll")
-	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
-	procRegisterClassExW   = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW    = user32.NewProc("CreateWindowExW")
-	procDestroyWindow      = user32.NewProc("DestroyWindow")
-	procDefWindowProcW     = user32.NewProc("DefWindowProcW")
-	procGetMessageW        = user32.NewProc("GetMessageW")
-	procTranslateMessage   = user32.NewProc("TranslateMessage")
-	procDispatchMessageW   = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage    = user32.NewProc("PostQuitMessage")
-	procPostMessageW       = user32.NewProc("PostMessageW")
-	procShellNotifyIconW   = shell32.NewProc("Shell_NotifyIconW")
-	procCreatePopupMenu    = user32.NewProc("CreatePopupMenu")
-	procDestroyMenu        = user32.NewProc("DestroyMenu")
-	procAppendMenuW        = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu     = user32.NewProc("TrackPopupMenu")
-	procGetCursorPos       = user32.NewProc("GetCursorPos")
-	procSetForegroundWin   = user32.NewProc("SetForegroundWindow")
-	procRegisterHotKey     = user32.NewProc("RegisterHotKey")
-	procUnregisterHotKey   = user32.NewProc("UnregisterHotKey")
-	procCreateIconIndirect = user32.NewProc("CreateIconIndirect")
-	procDestroyIcon        = user32.NewProc("DestroyIcon")
-	procCreateBitmap       = gdi32.NewProc("CreateBitmap")
-	procDeleteObject       = gdi32.NewProc("DeleteObject")
+	user32               = syscall.NewLazyDLL("user32.dll")
+	shell32              = syscall.NewLazyDLL("shell32.dll")
+	gdi32                = syscall.NewLazyDLL("gdi32.dll")
+	kernel32             = syscall.NewLazyDLL("kernel32.dll")
+	comdlg32             = syscall.NewLazyDLL("comdlg32.dll")
+	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW  = user32.NewProc("CreateWindowExW")
+	procDestroyWindow    = user32.NewProc("DestroyWindow")
+	procDefWindowProcW   = user32.NewProc("DefWindowProcW")
+	procGetMessageW      = user32.NewProc("GetMessageW")
+	procTranslateMessage = user32.NewProc("TranslateMessage")
+	procDispatchMessageW = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage  = user32.NewProc("PostQuitMessage")
+	procPostMessageW     = user32.NewProc("PostMessageW")
+	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
+	procCreatePopupMenu  = user32.NewProc("CreatePopupMenu")
+	procDestroyMenu      = user32.NewProc("DestroyMenu")
+	procAppendMenuW      = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
+	procGetCursorPos     = user32.NewProc("GetCursorPos")
+	procSetForegroundWin = user32.NewProc("SetForegroundWindow")
+	procRegisterHotKey   = user32.NewProc("RegisterHotKey")
+	procUnregisterHotKey = user32.NewProc("UnregisterHotKey")
+	procDeleteObject     = gdi32.NewProc("DeleteObject")
 )
 
 const (
@@ -138,14 +137,6 @@ type notifyIconDataW struct {
 	hBalloonIcon     uintptr
 }
 
-type iconInfo struct {
-	fIcon    int32
-	xHotspot uint32
-	yHotspot uint32
-	hbmMask  uintptr
-	hbmColor uintptr
-}
-
 // TrayApp runs the native Windows system tray icon, global shortcut listener,
 // balloon notifications, and dispatches capture/export actions off the UI thread.
 type TrayApp struct {
@@ -153,6 +144,7 @@ type TrayApp struct {
 	explainMu        sync.Mutex
 	bindings         map[uintptr]int
 	shortcutRequests chan shortcutRequest
+	ignoreTrayUp     bool
 	mu               sync.Mutex
 	hwnd             uintptr
 	hIcon            uintptr
@@ -189,7 +181,8 @@ func ensureTrayClass() error {
 		hInst, _, _ := procGetModuleHandleW.Call(0)
 		className, _ := syscall.UTF16PtrFromString("PixelToStructureTrayWindow")
 		trayWndProcCB = syscall.NewCallback(trayWndProc)
-		wc := wndClassExW{
+		large, small := brand.Icons()
+		wc := wndClassExW{hIcon: large, hIconSm: small,
 			cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 			lpfnWndProc:   trayWndProcCB,
 			hInstance:     hInst,
@@ -245,10 +238,7 @@ func (t *TrayApp) Run(ctx context.Context) error {
 	t.mu.Unlock()
 	defer func() { t.mu.Lock(); t.hwnd = 0; t.mu.Unlock() }()
 
-	t.hIcon = createAppIcon()
-	if t.hIcon != 0 {
-		defer procDestroyIcon.Call(t.hIcon)
-	}
+	_, t.hIcon = brand.Icons()
 
 	var nid notifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
@@ -416,16 +406,15 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 }
 
 func (t *TrayApp) handleCommand(cmd int) {
-	if (cmd == menuTranslate || cmd == menuExplain || cmd == menuStudy || cmd == menuDebug) && !t.service.Config().Explain.Enabled {
+	if (cmd == menuTranslate || cmd == menuExplain || cmd == menuDebug) && !t.service.Config().Explain.Enabled {
 		t.Notify("Set up AI shortcuts", "Enable Screen Explain in Settings to use this command.")
-		if t.service.Broadcast(ServiceEvent{Type: "setup_ai"}) {
-			return
-		}
 		t.mu.Lock()
 		open := t.openUI
 		t.mu.Unlock()
 		if open != nil {
-			go open("#setup-ai")
+			go open("setup_ai")
+		} else {
+			t.service.Broadcast(ServiceEvent{Type: "setup_ai"})
 		}
 		return
 	}
@@ -513,7 +502,13 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 
 	switch msg {
-	case 0x113: // Retry combinations held by a previously running copy.
+	case 0x113:
+		if wParam == 78 {
+			user32.NewProc("KillTimer").Call(hwnd, 78)
+			t.startCaptureAsync()
+			return 0
+		}
+		// Retry combinations held by a previously running copy.
 		if wParam == 77 && len(t.bindings) < len(t.service.Config().shortcuts()) {
 			t.refreshShortcuts(hwnd, t.service.Config(), true)
 		}
@@ -535,8 +530,15 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		case wmRButtonUp:
 			t.showContextMenu(hwnd)
 		case wmLButtonUp:
-			t.startCaptureAsync()
+			if t.ignoreTrayUp {
+				t.ignoreTrayUp = false
+				return 0
+			}
+			delay, _, _ := user32.NewProc("GetDoubleClickTime").Call()
+			user32.NewProc("SetTimer").Call(hwnd, 78, delay, 0)
 		case wmLButtonDbl:
+			user32.NewProc("KillTimer").Call(hwnd, 78)
+			t.ignoreTrayUp = true
 			t.mu.Lock()
 			fn := t.openUI
 			t.mu.Unlock()
@@ -577,54 +579,4 @@ func copyUTF16(dst []uint16, s string) {
 	}
 	copy(dst[:n], u16[:n])
 	dst[n] = 0
-}
-
-// createAppIcon draws a crisp 16x16 blue-cyan structured-grid icon in memory (no .ico file needed).
-func createAppIcon() uintptr {
-	const size = 16
-	pixels := make([]byte, size*size*4) // BGRA
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			off := (y*size + x) * 4
-			// Dark navy background with rounded corners.
-			corner := (x == 0 || x == size-1) && (y == 0 || y == size-1)
-			if corner {
-				pixels[off+3] = 0
-				continue
-			}
-			r, g, b := byte(24), byte(42), byte(72)
-			// Bright cyan border / frame.
-			if x == 1 || x == size-2 || y == 1 || y == size-2 {
-				r, g, b = 0, 178, 255
-			}
-			// Inner "structured rows" bars.
-			if x >= 4 && x <= 11 && (y == 4 || y == 5) {
-				r, g, b = 255, 255, 255
-			} else if x >= 4 && x <= 8 && y == 8 {
-				r, g, b = 135, 225, 255
-			} else if x >= 4 && x <= 11 && y == 11 {
-				r, g, b = 135, 225, 255
-			}
-			pixels[off+0] = b
-			pixels[off+1] = g
-			pixels[off+2] = r
-			pixels[off+3] = 255
-		}
-	}
-	hColor, _, _ := procCreateBitmap.Call(size, size, 1, 32, uintptr(unsafe.Pointer(&pixels[0])))
-	if hColor == 0 {
-		return 0
-	}
-	defer procDeleteObject.Call(hColor)
-
-	mask := make([]byte, size*2)
-	hMask, _, _ := procCreateBitmap.Call(size, size, 1, 1, uintptr(unsafe.Pointer(&mask[0])))
-	if hMask == 0 {
-		return 0
-	}
-	defer procDeleteObject.Call(hMask)
-
-	ii := iconInfo{fIcon: 1, hbmMask: hMask, hbmColor: hColor}
-	hIcon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
-	return hIcon
 }

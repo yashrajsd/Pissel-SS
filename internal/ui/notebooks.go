@@ -50,6 +50,20 @@ func (s *Server) notebooks(w http.ResponseWriter, r *http.Request, action string
 		http.NotFound(w, r)
 		return
 	}
+	if action == "document" {
+		var edit notebook.DocumentEdit
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&edit); err != nil {
+			fail(errors.New("invalid or oversized notebook edit"))
+			return
+		}
+		rev, err := books.SaveDocument(edit)
+		if err != nil {
+			fail(err)
+			return
+		}
+		writeJSON(w, 200, rev)
+		return
+	}
 	var in struct {
 		Book                 notebook.Book
 		Note                 notebook.Note
@@ -66,6 +80,13 @@ func (s *Server) notebooks(w http.ResponseWriter, r *http.Request, action string
 		err = svc.SetNoteMode(in.Mode)
 	case "book":
 		result, err = books.SaveBook(in.Book.ID, in.Book.Title, in.Book.Goal)
+	case "write":
+		if in.Note.ID != "" {
+			fail(errors.New("new notes cannot replace an existing entry"))
+			return
+		}
+		in.Note.Summary = in.Note.Markdown
+		result, err = books.Put(in.Book, in.Note)
 	case "edit":
 		if in.Note.ID == "" {
 			fail(errors.New("select a note"))

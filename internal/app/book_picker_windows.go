@@ -21,6 +21,9 @@ type bookPicker struct {
 
 func chooseNotebook(ctx context.Context, res *document.CaptureResult, cfg Config, books []notebook.Book, active string, shortcut bool) (string, string, error) {
 	p := &bookPicker{books: books, selected: -1, mode: cfg.CaptureInput}
+	if !cfg.Explain.Enabled {
+		p.mode = inputLocal
+	}
 	for i, b := range books {
 		if b.ID == active {
 			p.selected = i
@@ -37,7 +40,7 @@ func chooseNotebook(ctx context.Context, res *document.CaptureResult, cfg Config
 		return "", "", capture.ErrCaptureCancelled
 	}
 	if mode == "new-book" {
-		return cfg.CaptureInput, "", nil
+		return p.mode, "", nil
 	}
 	if p.selected < 0 {
 		return "", "", capture.ErrCaptureCancelled
@@ -71,10 +74,12 @@ func (c *explainCard) bookControls(add func(string, string, int, int, int, uintp
 		}
 		return
 	}
-	if p.mode == inputOCR || p.mode == inputImage {
-		name := "Review text"
+	if p.mode == inputLocal {
+		add(inputLocal, "Save OCR text", px(20), px(60), end, 0xffd0bc, 0x2d2118)
+	} else if p.mode == inputOCR || p.mode == inputImage {
+		name := "OCR + AI"
 		if p.mode == inputImage {
-			name = "Add image"
+			name = "Image + AI"
 		}
 		if p.seconds > 0 {
 			name += fmt.Sprintf("  (%ds)", p.seconds)
@@ -83,6 +88,9 @@ func (c *explainCard) bookControls(add func(string, string, int, int, int, uintp
 	} else {
 		add(inputOCR, "OCR + AI", px(20), px(60), c.w/2-px(4), bg, fg)
 		add(inputImage, "AI", c.w/2+px(4), px(60), end, bg, fg)
+	}
+	if p.mode != inputLocal {
+		add(inputLocal, "OCR only · Save locally", px(20), px(106), end, bg, fg)
 	}
 	add("books", "\u2304    "+p.books[p.selected].Title, px(20), c.h-px(54), end, bg, 0xffd0bc)
 }
@@ -103,7 +111,7 @@ func (c *explainCard) bookClick(b cardButton) {
 		c.offset += 3
 	case "back":
 		p.expanded = false
-	case inputImage, inputOCR, "new-book":
+	case inputLocal, inputImage, inputOCR, "new-book":
 		*c.choice = b.id
 	}
 	procInvalidateRect.Call(c.panel, 0, 0)
@@ -140,13 +148,11 @@ func (c *explainCard) paintBook(label func(string, int, int, int, uintptr, uintp
 		}
 		return
 	}
-	if p.mode == inputAsk {
-		label("Review text", px(20), px(96), c.w/2, c.font, 0xccc4bb, 1)
-		label("Send image", c.w/2, px(96), c.w-px(20), c.font, 0xccc4bb, 1)
+	if p.mode == inputLocal {
+		label("On this device · No AI", px(20), px(110), c.w-px(20), c.font, 0xccc4bb, 0)
 	}
-	label(p.books[p.selected].Goal, px(20), px(129), c.w-px(20), c.font, 0xccc4bb, 0)
 	hint := "Remembered for this session"
-	if p.mode == inputImage {
+	if p.seconds > 0 && p.mode == inputImage {
 		hint = "Future shortcuts send here after 3 seconds"
 	}
 	label(hint, px(20), c.h-px(90), c.w-px(20), c.font, 0xc6ab9f, 0)

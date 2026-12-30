@@ -1,0 +1,21 @@
+{
+  "name": "pissel-workspace",
+  "private": true,
+  "scripts": {
+    "build": "esbuild shell/Workspace.tsx --bundle --jsx=automatic --minify --format=esm --outfile=src/components/shell.js && esbuild shell/Editor.ts --bundle --format=esm --minify --outfile=src/components/editor.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-list": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "framer-motion": "15.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  }
+}

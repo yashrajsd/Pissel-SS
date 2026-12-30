@@ -37,6 +37,8 @@ type pendingApproval struct {
 // Server serves the embedded Pissel desktop frontend
 // and exposes a localhost-only token-protected REST + SSE API backed by app.Service.
 type Server struct {
+	desktop          desktop
+	windowTitle      string
 	svc              *app.Service
 	frontendFS       fs.FS
 	logger           *slog.Logger
@@ -103,6 +105,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bind desktop UI server: %w", err)
 	}
+	s.windowTitle = fmt.Sprintf("Pissel [%d]", ln.Addr().(*net.TCPAddr).Port)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 
 	mux := http.NewServeMux()
@@ -118,7 +121,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 			if r.URL.Path == "/" && indexErr == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
-				html := string(index)
+				html := strings.Replace(string(index), "<title>Pissel</title>", "<title>"+s.windowTitle+"</title>", 1)
 				if s.svc.Config().Theme == "light" {
 					html = strings.Replace(html, "data-theme=\"dark\"", "data-theme=\"light\"", 1)
 				}
@@ -364,7 +367,7 @@ func (s *Server) handleState(w http.ResponseWriter) {
 	cfg.AutoStartWindows = settings.IsAutoStartEnabled() || cfg.AutoStartWindows
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"study_pending":        s.svc.StudyStatus().Pending != "",
+		"study_pending":        s.svc.StudyStatus().NeedsInput(),
 		"version":              app.Version,
 		"config":               cfg,
 		"ocr_status":           s.svc.OCRStatus(),
@@ -400,7 +403,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.svc.Subscribe()
 	defer unsub()
 
-	fmt.Fprintf(w, ": connected\n\n")
+	pending, disconnect := s.desktop.connected(s.windowTitle)
+	defer disconnect()
+	fmt.Fprint(w, "data: {\"type\":\"desktop_ready\"}\n\n")
+	if pending != "" {
+		b, _ := json.Marshal(app.ServiceEvent{Type: pending})
+		fmt.Fprintf(w, "data: %s\n\n", b)
+	}
 	flusher.Flush()
 
 	keepAlive := time.NewTicker(20 * time.Second)

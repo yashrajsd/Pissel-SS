@@ -49,7 +49,7 @@ export function bindSpeech(button, payload, label="Listen") {
     pending=true;
     button.disabled=true;
     try {
-      const {ID}=await api.speech(payload());
+      const {ID}=await api.speech(await payload());
       if (active) clear(active);
       const floating=document.createElement("button");
       floating.className="btn listen-btn speech-stop";

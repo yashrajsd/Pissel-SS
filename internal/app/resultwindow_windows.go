@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/yashrajsd/pissel/internal/brand"
+
 	"github.com/yashrajsd/pissel/pkg/models"
 )
 
@@ -153,7 +155,8 @@ func ensureResultWindowClass() error {
 		hInst, _, _ := procGetModuleHandleW.Call(0)
 		className, _ := syscall.UTF16PtrFromString("PixelToStructureResultWindow")
 		rwWndProcCB = syscall.NewCallback(resultWndProc)
-		wc := wndClassExW{
+		large, small := brand.Icons()
+		wc := wndClassExW{hIcon: large, hIconSm: small,
 			cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 			lpfnWndProc:   rwWndProcCB,
 			hInstance:     hInst,

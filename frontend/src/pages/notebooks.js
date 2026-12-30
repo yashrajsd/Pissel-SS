@@ -1,11 +1,12 @@
+import {loadEditor,richHTML,openDocument} from "../components/notebook-editor.js";
 import { bindSpeech } from "../components/speech.js";
 import { api } from "../services/api.js";
-import { escapeHTML as esc, openModal, showToast } from "../components/ui.js";
+import { escapeHTML as esc, openModal, showToast, icons } from "../components/ui.js";
 import { reveal } from "../components/motion.js";
 
 const request = api.notebooks;
 const pageSize = 12;
-const count = n => n + (n === 1 ? " note" : " notes");
+
 const date = value => new Date(value).toLocaleDateString(undefined, { day:"numeric", month:"short", year:"numeric" });
 
 // A small non-executable Markdown subset. No images, HTML or network links.
@@ -68,21 +69,27 @@ export function studyMarkdown(source) {
 }
 
 function bodyText(note) {
+  if(note.LocalOnly||note.Inline)return note.Markdown;
   const heading = note.Markdown.match(/^#{1,6}\s+([^\n]+)\n+/);
   return heading && heading[1].trim() === note.Title.trim()
     ? note.Markdown.slice(heading[0].length) : note.Markdown;
 }
 
 function noteHTML(note, standalone=false, printing=false) {
-  const heading = standalone || !note.Continuation ? "<h2>"+esc(note.Title)+"</h2>" : "";
+  const heading = !note.Inline && (standalone || !note.Continuation) ? "<h2>"+esc(note.Title)+"</h2>" : "";
   const tools = printing ? "" : `<details class="entry-tools">
     <summary aria-label="Actions for ${esc(note.Title)}" title="${date(note.Created)}">&#8943;</summary>
     <div><time>${date(note.Created)}</time>
       <button type="button" class="btn btn-sm" data-read="${esc(note.ID)}">Listen</button>
-      <button class="btn btn-sm" data-edit="${esc(note.ID)}">Edit note</button>
+      <button class="btn btn-sm" data-edit="${esc(note.ID)}">Edit on page</button>
+      <button class="btn btn-sm" data-source="${esc(note.ID)}">Source & settings</button>
       <button class="btn btn-sm" data-pdf="${esc(note.ID)}">Save as PDF</button>
     </div></details>`;
-  return `<section class="study-entry">${tools}${heading}${studyMarkdown(bodyText(note))}</section>`;
+  const local = note.LocalOnly;
+  const sameTitle = local && note.Markdown.split(/\r?\n/,1)[0].trim().startsWith(note.Title);
+  const stamp = printing || note.Continuation ? "" : `<div class="entry-stamp">${date(note.Created)}${local?'<span>OCR only</span>':""}</div>`;
+  const content = note.Formatted && !note.Markdown.includes("```mermaid") ? richHTML(bodyText(note)) : local && !note.Formatted ? '<div class="local-text">'+esc(note.Markdown)+'</div>' : studyMarkdown(bodyText(note));
+  return `<section class="study-entry" data-entry="${esc(note.ID)}">${tools}${stamp}<div class="entry-body" ${printing?"":'tabindex="0" title="Click to edit"'}>${sameTitle?"":heading}${content}</div></section>`;
 }
 
 function editor(book, note, onSave, onDelete) {
@@ -92,9 +99,9 @@ function editor(book, note, onSave, onDelete) {
     title: note ? "Edit note" : book ? "Notebook settings" : "New notebook",
     bodyHTML: `<div class="study-form">
       <label>${note ? "Note title" : "Notebook name"}<input maxlength="${note?150:100}" value="${esc(initial?.Title)}" placeholder="Language models" required></label>
-      <label>${note ? "Markdown" : "What do you want to learn?"}
+      <label>${note ? note.LocalOnly&&!note.Formatted?"OCR text":"Markdown" : "What do you want to learn?"}
       <textarea rows="${note?13:5}" maxlength="${note?64000:600}" required placeholder="Understand tokenization, attention and how transformers generate text.">${esc(initial?.[field])}</textarea></label>
-      ${note ? "" : "<small>Future screenshots are checked against this goal. Unrelated captures are skipped.</small>"}
+      ${note ? "" : "<small>AI notes follow this goal. OCR-only notes save the original text locally.</small>"}
       ${note ? `<label>Placement<select class="select" name="placement">
         <option value="section">Start a new section</option>
         <option value="continue" ${note.Continuation?"selected":""} ${note.First?"disabled":""}>Continue previous section</option>
@@ -139,7 +146,7 @@ async function exportBook(book, pdf, single) {
     if (batch.book.Updated !== book.Updated) throw Error("Notebook changed. Refresh before exporting.");
     for (const n of batch.notes) {
       if (pdf) paper.insertAdjacentHTML("beforeend",noteHTML(n,false,true));
-      else parts.push((n.Continuation ? "" : "## "+n.Title+"\n\n")+bodyText(n)+"\n\n");
+      else parts.push((n.Inline || n.Continuation || (n.LocalOnly && n.Markdown.startsWith(n.Title)) ? "" : "## "+n.Title+"\n\n")+bodyText(n)+"\n\n");
     }
   }
   const filename = (single || book).Title.replace(/[\\/:*?"<>|]/g,"-");
@@ -160,15 +167,23 @@ async function exportBook(book, pdf, single) {
 export function renderNotebooks(root, {state,actions}) {
   root.innerHTML = '<section class="study" aria-label="Study notebooks"><p role="status">Opening notebooks…</p></section>';
   const view = root.querySelector(".study");
-  let query="", version=0, observer;
+  let libraryQuery="", version=0;
   const load = async () => {
-    observer?.disconnect();
+    if(state.noteEditor && !await state.noteEditor.leave())return;
     const current = ++version;
     try {
       const {books,session} = await request("list");
-      const selected = books.find(b=>b.ID===state.bookID) || books.find(b=>b.ID===session.Active) || books[0];
-      const data = selected && await request("page?"+new URLSearchParams({id:selected.ID,q:query,offset:0}));
+      const selected = books.find(b=>b.ID===state.bookID);
+      if(selected) await loadEditor();
+      const data = selected && await request("page?"+new URLSearchParams({id:selected.ID,offset:0}));
       if (!view.isConnected || current!==version) return;
+      while(data && data.notes.length<data.total){
+        const batch=await request("page?"+new URLSearchParams({id:selected.ID,offset:data.notes.length}));
+        if(!view.isConnected||current!==version)return;
+        if(batch.book.Updated!==data.book.Updated)return load();
+        if(!batch.notes.length)throw Error("Could not load all notebook pages.");
+        data.notes.push(...batch.notes);
+      }
       const book = data?.book;
       state.bookID = book?.ID;
       const pin = book && session.Active===book.ID;
@@ -176,50 +191,89 @@ export function renderNotebooks(root, {state,actions}) {
       const cfg = state.config.explain;
       const shortcut = state.config.study_hotkey || "Ctrl+Shift+A";
       const ask = session.Input === "ask" && cfg?.enabled;
-      const subject = session.Input === "ocr" ? "Only extracted text" : ask ? "Your chosen input" : "The selected image";
-      const active = books.find(b=>b.ID===session.Active);
-      view.innerHTML = `<header class="study-bar"><h1>Notebooks</h1>
-        <button class="btn" id="study-new">＋ New notebook</button>
-        <button class="btn btn-primary" id="study-capture" ${capture||session.Busy?"disabled":""}>${cfg?.enabled?"Capture note":"Set up AI"}</button>
+      const canAI = cfg?.enabled && session.Input !== "local";
+      const disabled = !book||session.Busy?"disabled":"";
+      async function reset(id) {
+        if(state.noteEditor&&!await state.noteEditor.leave())return;
+        state.bookID=id; root.parentElement.scrollTop=0;return load();
+      }
+      const create=()=>editor(null,null,async value=>{
+        const saved=await request("book",{book:value});
+        return reset(saved.ID);
+      });
+      if(!book){
+        view.innerHTML=`<div class="library-index">
+        <header class="study-bar"><h1>Notebooks</h1>
+        <button class="btn btn-primary" id="study-new">＋ New notebook</button></header>
+        <label class="library-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" aria-label="Search notebooks" placeholder="Search notebooks" value="${esc(libraryQuery)}"></label>
+        ${capture?`<div class="choose-target">Select a notebook for this capture <button class="btn btn-sm" id="cancel-pending">Discard</button></div>`:""}
+        <div class="library-head"><span>Notebook</span><span>Last updated</span></div>
+        <div class="library-rows"></div></div>`;
+        view.querySelector("#study-new").onclick=create;
+        view.querySelector("#cancel-pending")?.addEventListener("click",async()=>{
+          try{await request("discard",{capture});await load()}catch(err){showToast(err.message,"error")}
+        });
+        const input=view.querySelector(".library-search input"),rows=view.querySelector(".library-rows");
+        function filter(){
+          libraryQuery=input.value;
+          const matches=books.filter(item=>item.Title.toLocaleLowerCase().includes(libraryQuery.trim().toLocaleLowerCase()));
+          rows.innerHTML=matches.map(item=>`<button class="library-row" data-book="${esc(item.ID)}">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18m3-12h5"/></svg>
+            <span>${esc(item.Title)}</span><time datetime="${esc(item.Updated)}" title="${esc(new Date(item.Updated).toLocaleString())}">${date(item.Updated)}</time></button>`).join("")||
+            `<p class="library-empty">${books.length?"No notebooks found.":"No notebooks yet."}</p>`;
+        }
+        input.oninput=filter;
+        input.onkeydown=e=>{if(e.key==="Enter")rows.querySelector("button")?.click()};
+        rows.onclick=e=>{const row=e.target.closest("[data-book]");if(row)reset(row.dataset.book)};
+        filter();
+        reveal(view.querySelector(".library-index"));
+        if(capture&&session.NewBook&&state.newBookCapture!==capture){state.newBookCapture=capture;create()}
+        return;
+      }
+      view.innerHTML = `<header class="document-bar">
+        <button id="study-back">‹ &nbsp; Notebooks</button>
+        <button type="button" id="save-state" aria-live="polite" disabled>Saved</button>
+        <button class="btn btn-primary btn-sm" id="study-capture" title="${esc(shortcut)}" ${capture||session.Busy?"disabled":""}>${icons.capture} Capture note</button>
       </header>
-      <div class="study-shortcut">${shortcut.split("+").map(k=>"<kbd>"+esc(k)+"</kbd>").join(" + ")} &nbsp; ${active?"Auto-add to "+esc(active.Title):"Choose a notebook after capture"}</div>
-      <div id="study-style"></div>
       ${capture ? `<div class="study-pending">
         <img alt="Selected screenshot" src="/api/notebooks/preview?capture=${encodeURIComponent(capture)}&token=${encodeURIComponent(api.token)}">
-        <div><strong>${session.Busy?"Creating study note…":book?"Add to "+esc(book.Title)+"?":"Choose or create a notebook"}</strong>
-        <p>${cfg?.enabled?subject + ", your learning goal and relevant summaries go to "+esc(cfg.provider)+".":"Enable Screen Explain to create notes."}</p>
-        ${book && cfg?.enabled && !pin ? '<label class="study-remember"><input type="checkbox" id="study-remember"> Auto-add future '+esc(shortcut)+' captures here until exit</label>' : ""}
-        ${ask ? '<button class="btn btn-sm" id="study-ocr" title="Send text only" '+(!book||session.Busy?'disabled':'')+'>OCR + AI</button>' : ""}
-        <button class="btn btn-primary btn-sm" id="study-generate" ${!book||session.Busy?"disabled":""}>${ask?"AI ? Send image":cfg?.enabled?"Check topic & add":"Set up AI"}</button>
-        <button class="btn btn-sm" id="study-discard" ${session.Busy?"disabled":""}>Discard</button></div></div>`:""}
-      ${!book ? `<div class="study-empty">
-        <div class="study-cover" aria-hidden="true"></div><h2>Start a study notebook</h2>
-        <p>Set a learning goal. Turn screenshots from slides, lectures and reading into connected notes.</p>
-        <button class="btn btn-primary" id="first-book">Create your first notebook</button></div>` :
-      `<div class="study-layout"><aside><h3>Library</h3>
-        ${books.map((item,i)=>`<button class="study-item" data-book="${esc(item.ID)}" aria-pressed="${item.ID===book.ID}">
-          <span class="study-spine color-${i%4}"></span><span>${esc(item.Title)}<small>${count(item.Count)}${item.ID===session.Active?" · Auto-add":""}</small></span></button>`).join("")}
-      </aside><section class="study-feed">
-        <div class="study-title"><h2>${esc(book.Title)}</h2><button class="btn btn-sm" id="study-edit">Settings</button></div>
-        <p class="study-goal">${esc(book.Goal)}</p>
-        <div class="study-tools"><button class="btn btn-sm" id="study-pin">${pin?"Stop auto-add":"Use for shortcut"}</button>
+        <div><strong>${session.Busy?"Adding note…":book?"Add to "+esc(book.Title)+"?":"Create a notebook to save this capture"}</strong>
+        <p>OCR only saves the text on this device and excludes it from AI context.${canAI?" AI options use "+esc(cfg.provider)+" with your goal and prior summaries.":""}</p>
+        ${book && canAI && !pin ? '<label class="study-remember"><input type="checkbox" id="study-remember"> For AI notes, use this notebook for future shortcuts until exit</label>' : ""}
+        <div class="pending-actions">
+        <button class="btn btn-primary btn-sm" id="study-local" ${disabled}>Save OCR text</button>
+        ${canAI && (ask||session.Input==="ocr")?`<button class="btn btn-sm" id="study-ocr" ${disabled}>OCR + AI</button>`:""}
+        ${canAI && (ask||session.Input==="image")?`<button class="btn btn-sm" id="study-generate" ${disabled}>Image + AI</button>`:""}
+        <button class="btn btn-sm" id="study-discard" ${session.Busy?"disabled":""}>Discard</button></div></div></div>`:""}
+      <section class="study-feed">
+        <div class="study-title"><input id="book-name" aria-label="Notebook name" maxlength="100" value="${esc(book.Title)}">
         <button type="button" class="btn btn-sm" id="study-listen" ${book.Count?"":"disabled"}>Listen</button>
-        <button class="btn btn-sm" id="study-md">Markdown ↓</button><button class="btn btn-sm" id="study-pdf" title="Choose Save as PDF in the print dialog">Save as PDF</button></div>
-        ${book.Count?`<form class="study-search"><input type="search" aria-label="Search titles and summaries" placeholder="Search titles and summaries" value="${esc(query)}"><button class="btn btn-sm">Search</button></form>`:""}
-        <article class="study-paper" id="study-document">
-          ${data.notes.map(n=>noteHTML(n,Boolean(query))).join("")||`<h2>${query?"No matches":"Ready for your first note"}</h2><p>${query?"Try another keyword.":"Capture a region to check it against this learning goal."}</p>`}
-        </article>
-        ${data.total>pageSize?`<button class="btn btn-sm" id="study-more">Show more</button>`:""}
-      </section></div>`}`;
-      view.querySelector("#study-style").textContent = document.querySelector("#note-mode input:checked").parentElement.title;
-      reveal(view.querySelector(".study-paper")||view.querySelector(".study-empty"));
+        <details class="book-actions"><summary aria-label="Notebook actions">•••</summary><div>
+        <button class="btn btn-sm" id="study-pin">${pin?"Unpin shortcut":"Use for shortcut"}</button>
+        <button class="btn btn-sm" id="study-edit">Notebook settings</button>
+        <button class="btn btn-sm" id="study-source">Section settings</button>
+        <button class="btn btn-sm" id="study-section-read">Listen to section</button>
+        <button class="btn btn-sm" id="study-section-pdf">Export section PDF</button>
+        <button class="btn btn-sm" id="study-md">Export Markdown</button><button class="btn btn-sm" id="study-pdf">Save as PDF</button></div></details></div>
+        <p class="study-goal">${esc(book.Goal)}</p>
+        <details class="find-notes"><summary>Find in notebook</summary><form class="study-search"><input type="search" aria-label="Find text" placeholder="Find text"><button class="btn btn-sm">Find next</button></form></details>
+        <div class="editing-bar"><div role="toolbar" aria-label="Text formatting"></div></div>
+        <article class="study-paper" id="study-document"><div class="writing-area"></div></article>
+      </section>`;
+      view.querySelector("#study-back").onclick=()=>reset(null);
+      const documentEditor=openDocument({view,state,book,notes:data.notes});
       const click=(id,fn)=>view.querySelector("#study-"+id)?.addEventListener("click",async e=>{
-        const button=e.currentTarget;button.disabled=true;
+        const button=e.currentTarget;
+        if(!await documentEditor.flush())return;
+        button.disabled=true;
+        const menu=button.closest(".book-actions"); if(menu)menu.open=false;
         try { await fn(button); } catch(err) { showToast(err.message,"error"); await load(); }
         finally { button.disabled=false; }
       });
-      function reset(id) { state.bookID=id; query="";return load(); }
+
       const edit=(existing,note)=>editor(existing,note,async value=>{
+        if(!await documentEditor.flush())throw Error("Save the document before editing settings.");
         if(note) await request("edit",{book,note:value});
         else {const saved=await request("book",{book:value});return reset(saved.ID);}
         await load();
@@ -227,88 +281,49 @@ export function renderNotebooks(root, {state,actions}) {
         await request(note?"delete-note":"delete-book",{book,note});
         await reset(note?book.ID:null);
       });
-      click("new",()=>edit());
-      if (capture && session.NewBook && state.newBookCapture !== capture) {
-        state.newBookCapture = capture;
-        edit();
-      }
-      view.querySelector("#first-book")?.addEventListener("click",()=>edit());
       click("edit",()=>edit(book));
-      const paper=view.querySelector("#study-document");
-      const entries=new Map(data?.notes.map(n=>[n.ID,n]));
-      bindSpeech(view.querySelector("#study-listen"),()=>({Book:book.ID}),"Listen to notebook");
-      function bindEntries() {
-        paper?.querySelectorAll("[data-read]:not(.listen-btn)").forEach(button=>{
-          bindSpeech(button,()=>{
-            const note=entries.get(button.dataset.read);
-            button.closest("details").open=false;
-            return {Text:note.Title+". "+bodyText(note)};
-          });
-        });
+      function currentSection(){
+        const section=documentEditor.current();
+        if(!section)showToast("Click in a section first.");
+        return section;
       }
-      bindEntries();
-      if (paper) paper.onclick=async event=>{
-        const button=event.target.closest("[data-edit],[data-pdf]");
-        if (!button) return;
-        button.closest("details").open=false;
-        const note=entries.get(button.dataset.edit || button.dataset.pdf);
-        if (button.dataset.edit) edit(book,note);
-        else try { await exportBook(book,true,note); } catch(err) { showToast(err.message,"error"); }
-      };
-      const more=view.querySelector("#study-more");
-      if (more) {
-        const append=async ()=>{
-          if (more.disabled || !more.isConnected || current!==version) return;
-          more.disabled=true;
-          observer?.unobserve(more);
-          try {
-            const batch=await request("page?"+new URLSearchParams({id:book.ID,q:query,offset:entries.size}));
-            if (!more.isConnected || current!==version) return;
-            if (batch.book.Updated!==book.Updated) return load();
-            paper.insertAdjacentHTML("beforeend",batch.notes.map(n=>noteHTML(n,Boolean(query))).join(""));
-            for(const n of batch.notes) entries.set(n.ID,n);
-            bindEntries();
-            if (!batch.notes.length || entries.size>=batch.total) {
-              more.remove();
-              observer?.disconnect();
-            } else observer?.observe(more);
-          } catch(err) { showToast(err.message,"error"); }
-          finally { more.disabled=false; }
-        };
-        more.onclick=append;
-        observer=new IntersectionObserver(rows=>{
-          if (!more.isConnected) observer?.disconnect();
-          else if (rows.some(row=>row.isIntersecting)) append();
-        },{rootMargin:"450px"});
-        observer.observe(more);
-      }
-      view.querySelectorAll("[data-book]").forEach(el=>el.onclick=()=>reset(el.dataset.book));
+      click("source",()=>{const note=currentSection(); if(note)edit(book,note)});
+      click("section-pdf",async()=>{const note=currentSection();if(note)await exportBook(book,true,note)});
+      bindSpeech(view.querySelector("#study-listen"),async()=>{
+        if(!await documentEditor.flush())throw Error("Save changes before listening.");
+        return {Book:book.ID};
+      },"Listen");
+      bindSpeech(view.querySelector("#study-section-read"),async()=>{
+        if(!await documentEditor.flush())throw Error("Save changes before listening.");
+        const note=currentSection();
+        if(!note)throw Error("No section selected");
+        return {Text:note.Markdown};
+      },"Listen to section");
       click("capture",async ()=>{
-        if(!cfg?.enabled) return actions.showExplainSettings(true);
         const result=await request("capture",{});
         if(result.saved){showToast("Study note added","success");await reset(result.saved);}
         else await load();
       });
       click("discard",async()=>{await request("discard",{capture});await load();});
       async function generate(button,input) {
-        if(!cfg?.enabled)return actions.showExplainSettings(true);
-        view.querySelectorAll("#study-ocr,#study-generate").forEach(el=>el.disabled=true);
-        button.textContent=input==="ocr"?"Reading text…":"Checking topic…";
+        if(input!=="local"&&!cfg?.enabled)return actions.showExplainSettings(true);
+        view.querySelectorAll(".pending-actions button").forEach(el=>el.disabled=true);
+        button.textContent=input==="local"?"Saving text…":input==="ocr"?"Reading text…":"Checking topic…";
         view.querySelector("#study-discard").disabled=true;
-        if (view.querySelector("#study-remember")?.checked) await request("pin",{book});
+        if (input!=="local" && view.querySelector("#study-remember")?.checked) await request("pin",{book});
         await request("generate",{book,capture,input});showToast("Added to "+book.Title,"success");await reset(book.ID);
       }
-      click("generate",button=>generate(button,ask?"image":session.Input));
+      click("local",button=>generate(button,"local"));
+      click("generate",button=>generate(button,"image"));
       click("ocr",button=>generate(button,"ocr"));
       click("pin",async()=>{
-        if(!cfg?.enabled)return actions.showExplainSettings(true);
-        if(!pin&&!confirm("Automatically send each "+shortcut+" selection, learning goal and relevant summaries to "+cfg.provider+" for "+book.Title+" until you stop auto-add or exit?")) return;
+        if(cfg?.enabled&&!pin&&!confirm("Automatically send each "+shortcut+" selection, learning goal and relevant summaries to "+cfg.provider+" for "+book.Title+" until you stop auto-add or exit?")) return;
         await request("pin",{book:pin?{}:book});await load();
       });
       click("md",()=>exportBook(book,false));
       click("pdf",()=>exportBook(book,true));
       const search=view.querySelector(".study-search");
-      if (search) search.onsubmit=e=>{e.preventDefault();query=search.querySelector("input").value.trim();load();};
+      if(search)search.onsubmit=e=>{e.preventDefault();const q=search.querySelector("input").value.trim();if(q)documentEditor.find(q)};
     } catch(err) { if(view.isConnected&&current===version)view.textContent=err.message; }
   };
   load();

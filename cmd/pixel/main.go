@@ -1,5 +1,8 @@
 package main
 
+//go:generate node ../../frontend/shell/icon.mjs
+//go:generate go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico ../../frontend/src/pissel.ico -o icon_windows_amd64.syso
+
 import (
 	"context"
 	"flag"
@@ -53,6 +56,17 @@ func main() {
 		return
 	}
 
+	if *inputPath == "" {
+		release, err := app.AcquireDesktop(*minimized)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Cannot initialize Pissel: %v\n", err)
+			os.Exit(1)
+		}
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	path := *configPath
 	if path == "" {
 		if p, err := app.DefaultConfigPath(); err == nil {
@@ -126,7 +140,7 @@ func main() {
 	svc.WarmSpeech()
 	uiSrv.SetDebugHandler(tray.RequestDebug)
 	uiSrv.SetTranslateHandler(tray.RequestTranslate)
-	uiURL, err := uiSrv.Start(ctx)
+	_, err = uiSrv.Start(ctx)
 	if err != nil {
 		logger.Error("failed to start desktop UI server", "err", err)
 		os.Exit(1)
@@ -171,8 +185,8 @@ func main() {
 		"mcp_enabled", cfg.MCP.Enabled,
 	)
 
-	openMainUI := func(fragment string) {
-		if err := ui.OpenDesktopWindow(uiURL + fragment); err != nil {
+	openMainUI := func(route string) {
+		if err := uiSrv.ShowDesktop(route); err != nil {
 			logger.Warn("failed to open desktop window", "err", err)
 		}
 	}

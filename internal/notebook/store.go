@@ -24,6 +24,9 @@ type Book struct {
 	Count           int
 }
 type Note struct {
+	Inline                       bool `json:",omitempty"` // Heading already lives inside the editable Markdown.
+	Formatted                    bool `json:",omitempty"`
+	LocalOnly                    bool `json:",omitempty"`
 	Continuation                 bool
 	First                        bool `json:",omitempty"`
 	ID, Title, Summary, Markdown string
@@ -185,6 +188,7 @@ func (s *Store) Put(book Book, n Note) (Note, error) {
 			if item.ID == old {
 				at = i
 				n.Created = item.Created
+				n.LocalOnly = item.LocalOnly
 				break
 			}
 		}
@@ -287,11 +291,16 @@ func (s *Store) Context(book Book, evidence string) ([]string, error) {
 		text  string
 	}
 	var hits []hit
+	recent := 0
 	for i := len(b.Notes) - 1; i >= 0; i-- {
 		n := b.Notes[i]
+		if n.LocalOnly {
+			continue
+		}
+		recent++
 		line := n.Title + " — " + n.Summary
 		score := 0
-		if i >= len(b.Notes)-2 {
+		if recent <= 2 {
 			score = len(query) + 1
 		} else {
 			for w := range terms(line) {
@@ -320,7 +329,7 @@ func (s *Store) Context(book Book, evidence string) ([]string, error) {
 	// when the section began outside the bounded retrieval window.
 	if len(out) > 0 {
 		for i := len(b.Notes) - 1; i >= 0; i-- {
-			if !b.Notes[i].Continuation {
+			if !b.Notes[i].LocalOnly && !b.Notes[i].Continuation {
 				out[0] = "Current section: " + b.Notes[i].Title + " | Latest entry: " + out[0]
 				break
 			}
@@ -350,7 +359,7 @@ func (s *Store) Narration(id string) (func() (string, error), error) {
 			return "", errors.New("notebook changed or unavailable. Start reading again")
 		}
 		body := string(data)
-		if !n.Continuation {
+		if !n.Continuation && !n.Inline {
 			if line, _, _ := strings.Cut(body, "\n"); strings.TrimSpace(strings.TrimLeft(line, "#")) != n.Title {
 				body = n.Title + ".\n" + body
 			}

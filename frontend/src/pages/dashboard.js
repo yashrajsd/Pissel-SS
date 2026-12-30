@@ -1,26 +1,9 @@
+import {renderHero} from "../components/shell.js";
 import { bindSpeech } from "../components/speech.js";
 import { showToast, escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
 import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
 import { api } from "../services/api.js";
-
-const artwork = `<svg class="capture-art" viewBox="0 0 230 144" fill="none" aria-hidden="true">
-  <g stroke-linejoin="round">
-    <g class="sheet" transform="rotate(-10 109 72)">
-      <rect x="63" y="19" width="91" height="104" rx="10" stroke="#b1c1de" fill="#e7eefc"/>
-      <rect x="69" y="15" width="91" height="104" rx="10" stroke="#b1c1de" fill="white"/>
-      <text x="81" y="66" font-family="Georgia,serif" font-size="47" letter-spacing="-3" fill="#263c68">Aa</text>
-      <path d="M84 80h60M84 90h52M84 100h36" stroke="#becbe3" stroke-linecap="round" stroke-width="4"/>
-    </g>
-    <rect x="47" y="31" width="134" height="72" stroke="#3969db" fill="#517eff" fill-opacity=".07" stroke-dasharray="4 3"/>
-    <path class="scan" d="M48 70H181" stroke="#487bf3" stroke-width="2"/>
-    <g stroke="#3867d3" stroke-width="1.6" fill="white">
-      <rect x="43" y="27" width="8" height="8" rx="2"/><rect x="177" y="27" width="8" height="8" rx="2"/>
-      <rect x="43" y="99" width="8" height="8" rx="2"/><rect x="177" y="99" width="8" height="8" rx="2"/>
-    </g>
-    <path class="pointer" d="M166 84l31 17-14 4-6 14z" fill="#172846" stroke="#fff" stroke-width="3"/>
-  </g>
-</svg>`;
 
 export function renderDashboard(container, { state, actions }) {
   const { history, config, mcp } = state;
@@ -28,8 +11,6 @@ export function renderDashboard(container, { state, actions }) {
   const engine = (state.ocr_engines || []).find(e => e.id === state.ocr_active_engine)?.name ||
     ({windows_ocr:"Windows OCR", paddle_ocr:"PaddleOCR"})[state.ocr_active_engine] || state.ocr_active_engine;
   const status = state.ocr_status;
-  const busy = ["capturing", "processing"].includes(status);
-  const hotkey = (config.hotkey || "Ctrl+Shift+X").split("+").map(k => `<kbd>${esc(k)}</kbd>`).join("");
   const offerGPU = state.speech_gpu_available && !config.speech_gpu && !state.hideSpeechGPU &&
     (!config.speech_voice || config.speech_voice.startsWith("Kokoro "));
   const active = mcp.state === "running";
@@ -37,12 +18,10 @@ export function renderDashboard(container, { state, actions }) {
   const title = c => (c.plain_text || c.markdown || "").trim().split(/\r?\n/)[0].slice(0, 90) || "Untitled capture";
   container.innerHTML = `
     <div class="workspace page-enter">
-      <div class="page-header">
-        <h1 class="page-title">Capture</h1>
-        <button class="engine-link" id="dash-ocr" title="Manage OCR engines" type="button">
-          <span class="status-dot ${esc(status)}"></span>${esc(engine)} <span aria-hidden="true">›</span>
-        </button>
-      </div>
+      <section class="capture-surface">
+        <div id="hero-slot"></div>
+        <div class="route"></div>
+      </section>
       ${state.ocr_restore_warning ? '<button type="button" class="setup-note">Using Windows OCR · Set up PaddleOCR &rarr;</button>' : ""}
       ${offerGPU ? `<aside class="voice-boost" aria-label="Speech acceleration">
         <svg viewBox="0 0 48 48" aria-hidden="true" fill="currentColor">
@@ -54,41 +33,6 @@ export function renderDashboard(container, { state, actions }) {
         <button type="button" id="enable-speech-gpu">Enable GPU</button>
         <button type="button" id="dismiss-speech-gpu" aria-label="Dismiss for this session" title="Dismiss for this session">&times;</button>
       </aside>` : ""}
-      <section class="capture-surface">
-        <div class="capture-stage">
-          <div class="capture-tools">
-            <h2>Screen to text</h2>
-            <p>Select an area to extract text, code or tables.</p>
-          <div class="debug-actions">
-          <button class="btn btn-primary" id="dash-capture-btn" type="button" ${busy ? "disabled" : ""}>
-            ${icons.capture} ${busy ? status === "processing" ? "Reading text…" : "Selecting…" : "Capture region"} <span class="shortcut">${hotkey}</span>
-          </button>
-          <button class="btn debug-trigger" type="button" title="Debug an error or stack trace (${esc(config.debug_hotkey || "Ctrl+Alt+Shift+D")})" ${busy ? "disabled" : ""}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="7" width="12" height="14" rx="6"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 6l4 4m10 0 4-4M2 14h4m12 0h4M3 21l4-3m10 0 4 3M12 14v7"/></svg>
-            Debug error
-          </button>
-          </div>
-          <div class="screen-actions">
-          <button type="button" class="quiet-btn translate-trigger" title="Smart Screen Translator (${esc(config.translate_hotkey || "Ctrl+Alt+T")})" ${busy ? "disabled" : ""}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h12M8 2v3m3 0Q10 13 3 16m2-8q2 4 6 6m1 7 5-12 5 12m-8-4h6"/></svg>
-            Translate to ${esc(config.translate_language || "English")}
-          </button>
-          <button class="explain-shortcut" title="Screen Explain settings">${icons.spark} ${config.explain?.enabled ? "Screen Explain · " + esc((config.explain_hotkey || "Ctrl+Shift+Q").split("+").join(" + ")) : "Set up Screen Explain"}</button>
-          </div>
-          </div>
-          <div class="capture-visual" aria-hidden="true">
-            ${artwork}
-            <svg class="convert-arrow" width="50" height="30" viewBox="0 0 50 30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path stroke-dasharray="2 5" d="M3 15h37"/><path d="m36 9 6 6-6 6"/>
-            </svg>
-            <div class="output-art">
-              <div>${icons.doc} <span>Text</span> ${icons.check}</div>
-              <i></i><i></i><i></i><i></i>
-            </div>
-          </div>
-        </div>
-        <div class="route"></div>
-      </section>
       <div class="session-layout">
       <section class="recents">
         <div class="section-heading"><span>Recent captures</span>
@@ -139,9 +83,20 @@ export function renderDashboard(container, { state, actions }) {
       </details>
     </div>`;
   const click = (selector, fn) => container.querySelector(selector)?.addEventListener("click", fn);
-  click(".translate-trigger", async () => {
+  const translate = async () => {
     if (!config.explain?.enabled) return actions.showExplainSettings(true);
     try { await api.startTranslate(); } catch (err) { showToast(err.message, "error"); }
+  };
+  renderHero(container.querySelector("#hero-slot"),{
+    status,engine,reduced:config.reduced_motion,hotkey:config.hotkey||"Ctrl+Shift+X",
+    manage:()=>actions.navigate("ocr"),
+    choices:[
+      {label:"Capture",title:config.hotkey,run:()=>actions.triggerCapture()},
+      {label:"Debug",title:config.debug_hotkey||"Ctrl+Alt+Shift+D",run:()=>startDebug(state,actions)},
+      {label:"Translate",title:"Translate to "+(config.translate_language||"English")+" · "+(config.translate_hotkey||"Ctrl+Alt+T"),run:translate},
+      {label:"Explain",title:config.explain?.enabled?"Screen Explain settings · "+(config.explain_hotkey||"Ctrl+Shift+Q"):"Set up Screen Explain",run:()=>actions.showExplainSettings(false)},
+      {label:"Notebooks",title:"Open notebooks",run:()=>actions.navigate("notebooks")}
+    ]
   });
   click("#dismiss-speech-gpu",()=>{
     state.hideSpeechGPU=true;
@@ -157,9 +112,6 @@ export function renderDashboard(container, { state, actions }) {
       showToast("GPU enabled for Kokoro. The first reading may take a few seconds to start.","success");
     } catch(err) { showToast(err.message,"error"); button.disabled=false; }
   });
-  click(".debug-trigger", () => startDebug(state, actions));
-  click("#dash-capture-btn", () => actions.triggerCapture());
-  click(".explain-shortcut", () => actions.showExplainSettings(false));
   bindSpeech(container.querySelector("#listen-preview"),()=>({Text:current.plain_text}));
   click("#copy-preview", () => actions.copyCapture(current.id, "text"));
   container.querySelectorAll(".preference-link").forEach(button => {
@@ -172,7 +124,6 @@ export function renderDashboard(container, { state, actions }) {
       field.closest(".setting-row").scrollIntoView({ block: "center" });
     };
   });
-  click("#dash-ocr", () => actions.navigate("ocr"));
   click(".setup-note", () => actions.navigate("ocr"));
   click("#qa-toggle-dev", () => actions.toggleDevMode());
   click("#qa-toggle-mcp", () => actions.toggleMCP());

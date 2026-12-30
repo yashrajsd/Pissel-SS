@@ -20,7 +20,6 @@ export function beforeRender(root, state) {
   const changed = root.dataset.page !== state.page;
   const selected = root.dataset.capture !== (state.selectedCaptureId || "");
   const tab = root.dataset.tab !== state.viewerTab;
-  const activeRect = document.querySelector(".nav-item.active")?.getBoundingClientRect();
   const tabRect = root.querySelector(".tab-btn.active")?.getBoundingClientRect();
   const oldScroll = root.querySelector(".capture-list")?.scrollTop || 0;
   const open = new Set([...root.querySelectorAll("details[open][id]")].map(d => d.id));
@@ -31,7 +30,6 @@ export function beforeRender(root, state) {
     root.querySelectorAll("details[id]").forEach(d => { if (open.has(d.id)) d.open = true; });
     if (changed) {
       root.parentElement.scrollTop = 0;
-      moveFrom(document.querySelector(".nav-item.active"), activeRect);
       [...root.querySelectorAll(".page-enter > *")].slice(0,5).forEach((el,i) => reveal(el,280,45*i));
     } else if (state.page === "viewer") {
       if (tab) {

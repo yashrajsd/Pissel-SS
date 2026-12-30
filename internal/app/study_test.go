@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/pkg/models"
 	"image"
 	"path/filepath"
@@ -86,5 +87,66 @@ func TestGlobalNoteMode(t *testing.T) {
 	}
 	if s.SetNoteMode("invalid") == nil {
 		t.Fatal("accepted invalid mode")
+	}
+}
+
+func TestLocalStudyWithoutAI(t *testing.T) {
+	const text = "Attention and context\n   keep indent <tag> & **literal**"
+	s := &Service{Books: notebook.New(t.TempDir()), history: []*CaptureRecord{{ID: "local", Image: image.NewRGBA(image.Rect(0, 0, 3, 3)), PlainText: text}}}
+	b, err := s.Books.SaveBook("", "Language models", "Learn attention")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Books.Put(b, notebook.Note{Title: "Previous", Markdown: "Some earlier content", Summary: "Earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StudyFromHistory("local"); err != nil {
+		t.Fatal(err)
+	}
+	token := s.StudyStatus().Pending
+	if err = s.GenerateStudy(context.Background(), b.ID, token, inputLocal); err != nil {
+		t.Fatal(err)
+	}
+	if s.StudyStatus().Pending != "" {
+		t.Fatal("pending capture not cleared")
+	}
+	b, notes, _, err := s.Books.Read(b.ID, "", 0, 10)
+	if err != nil || len(notes) != 2 || notes[1].Markdown != text || !notes[1].LocalOnly {
+		t.Fatal(notes, err)
+	}
+	notes[1].LocalOnly = false
+	if _, err = s.Books.Put(b, notes[1]); err != nil {
+		t.Fatal(err)
+	}
+	b, _, _, err = s.Books.Read(b.ID, "", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := s.Books.Context(b, "attention")
+	if err != nil || len(lines) != 1 || lines[0] != "Current section: Previous | Latest entry: Previous — Earlier" {
+		t.Fatal(lines, err)
+	}
+}
+
+type studyOCR struct{}
+
+func (studyOCR) Name() string { return "local test" }
+func (studyOCR) Recognize(context.Context, image.Image, document.OCROptions) (*models.OCRResult, error) {
+	return &models.OCRResult{FullText: "First line\nSecond line"}, nil
+}
+
+func TestFreshLocalStudy(t *testing.T) {
+	s := &Service{Books: notebook.New(t.TempDir()), pipeline: &document.Pipeline{OCR: studyOCR{}}}
+	b, err := s.Books.SaveBook("", "Samples", "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := s.queueStudy(document.CaptureResult{Image: image.NewRGBA(image.Rect(0, 0, 10, 10))}, inputLocal, false, "")
+	if err = s.GenerateStudy(context.Background(), b.ID, token, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, notes, _, err := s.Books.Read(b.ID, "", 0, 10)
+	if err != nil || len(notes) != 1 || notes[0].Markdown != "First line\nSecond line" || !notes[0].LocalOnly {
+		t.Fatal(notes, err)
 	}
 }

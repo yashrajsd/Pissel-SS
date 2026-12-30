@@ -13,6 +13,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+SetupIconFile=..\frontend\src\pissel.ico
 OutputDir=..\bin
 #ifndef SmokeTest
 OutputBaseFilename=Pissel-Setup-x64
