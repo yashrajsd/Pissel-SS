@@ -1,3 +1,4 @@
+import {askCapture} from "../components/ask.js";
 import { bindSpeech } from "../components/speech.js";
 import { startDebug } from "../components/debug.js";
 import { bindRoute } from "../components/route.js";
@@ -56,13 +57,24 @@ export function renderViewer(container, ctx) {
           <select aria-label="Capture history" class="select history-picker" id="session-select">
             ${history.map((h,i) => `<option value="${escapeHTML(h.id)}" ${cap.id===h.id?"selected":""}>${escapeHTML((h.plain_text || h.markdown || "").trim().split(/\r?\n/)[0].slice(0,48) || "Capture " + (history.length-i))}</option>`).join("")}
           </select>
-          <button class="btn btn-sm" id="note-existing" type="button">Add to notebook</button>
-          <button class="btn btn-sm" id="debug-existing" type="button">${icons.spark} Debug capture</button>
           <button class="btn btn-sm" id="viewer-capture-new" type="button">${icons.capture} New Capture</button>
         </div>
       </div>
 
+      <div class="capture-tools">
+        <button class="btn btn-primary" id="act-copy-text" type="button" ${cap.plain_text?.trim()?"":"disabled"}>${icons.copy} Copy text</button>
+        <button class="btn" id="ask-existing" type="button">${icons.spark} Ask Pissel</button>
+        <button class="btn btn-sm" id="note-existing" type="button">Add to notebook</button>
+        <button class="btn btn-sm" type="button" id="listen-result">Listen</button>
+      </div>
+      <details class="fold more-tools"><summary>Send, debug or export</summary>
       <div class="route viewer-route"></div>
+      <div class="btn-row">
+        <button class="btn btn-sm" id="debug-existing" type="button">${icons.spark} Debug capture</button>
+        <button class="btn btn-sm" id="act-copy-md" type="button">${icons.copy} Markdown</button>
+              <button class="btn btn-sm" id="act-copy-json" type="button">${icons.copy} JSON</button>
+              <button class="btn btn-sm" id="act-save-md" type="button">${icons.save} Save .md</button>
+              <button class="btn btn-sm" id="act-save-json" type="button">${icons.save} Save .json</button></div></details>
       <div class="viewer-layout">
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="card">
@@ -75,21 +87,11 @@ export function renderViewer(container, ctx) {
             <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-secondary)">
               <div><strong>Developer Mode:</strong> ${meta.developer_mode ? "Enabled" : "Off"}</div>
               <div><strong>AI Enhanced:</strong> ${meta.ai_enhanced ? escapeHTML(meta.ai_provider || "Yes") : "No (pure local OCR)"}</div>
-              <div><strong>Saved on disk:</strong> No</div>
+
             </div></details>
               ${(meta.warnings || []).map((w) => `<div class="badge warning">${escapeHTML(w)}</div>`).join("")}
           </div>
 
-          <div class="card">
-            <div class="section-heading"><span>Copy or save</span><button class="btn btn-sm" type="button" id="listen-result">Listen</button></div>
-            <div class="btn-row">
-              <button class="btn btn-sm" id="act-copy-md" type="button">${icons.copy} Markdown</button>
-              <button class="btn btn-sm" id="act-copy-json" type="button">${icons.copy} JSON</button>
-              <button class="btn btn-sm" id="act-copy-text" type="button">${icons.copy} Plain text</button>
-              <button class="btn btn-sm" id="act-save-md" type="button">${icons.save} Save .md</button>
-              <button class="btn btn-sm" id="act-save-json" type="button">${icons.save} Save .json</button>
-            </div>
-          </div>
 
         </div>
 
@@ -113,6 +115,7 @@ export function renderViewer(container, ctx) {
     btn.addEventListener("click", () => actions.setViewerTab(btn.dataset.tab));
   });
   bindSpeech(container.querySelector("#listen-result"),()=>({Text:cap.plain_text || cap.markdown}));
+  container.querySelector("#ask-existing").onclick=()=>askCapture(state,actions,cap);
   bindRoute(container, state, cap);
   container.querySelector("#note-existing").onclick = async () => {
     try {

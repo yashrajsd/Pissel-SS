@@ -138,7 +138,9 @@ func main() {
 	uiSrv := ui.NewServer(svc, frontend.FS(), logger)
 	tray := app.NewTrayApp(svc)
 	svc.WarmSpeech()
+	uiSrv.EnableUpdates(ctx, stop)
 	uiSrv.SetDebugHandler(tray.RequestDebug)
+	uiSrv.SetExplainHandler(tray.RequestExplain)
 	uiSrv.SetTranslateHandler(tray.RequestTranslate)
 	_, err = uiSrv.Start(ctx)
 	if err != nil {

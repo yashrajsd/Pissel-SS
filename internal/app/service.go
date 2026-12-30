@@ -26,6 +26,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/integration"
 	"github.com/yashrajsd/pissel/internal/layout"
 	"github.com/yashrajsd/pissel/internal/mcp"
+	"github.com/yashrajsd/pissel/internal/memory"
 	"github.com/yashrajsd/pissel/internal/notebook"
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
@@ -72,6 +73,7 @@ type Service struct {
 	Speech           speech.Player
 	speechWarmCancel context.CancelFunc
 	settingsMu       sync.Mutex
+	Memory           *memory.Store
 	Books            *notebook.Store
 	study            studySession
 	Chat             handoff.Router
@@ -120,7 +122,11 @@ func NewService(cfg Config, cfgPath string, logger *slog.Logger) *Service {
 	if warn := ocrMgr.VerifyPersistedState(); warn != "" {
 		logger.Warn("ocr startup restoration warning", "detail", warn)
 	}
-	s := &Service{
+	dir, err := os.UserCacheDir()
+	if err == nil && dir != "" {
+		dir = filepath.Join(dir, "Pissel", "ScreenMemory")
+	}
+	s := &Service{Memory: memory.New(dir),
 		Books:    notebook.New(filepath.Join(filepath.Dir(cfgPath), "notebooks")),
 		cfg:      cfg,
 		cfgPath:  cfgPath,
@@ -578,6 +584,9 @@ func (s *Service) ProcessImage(ctx context.Context, img image.Image, src *models
 	}
 	s.mu.Unlock()
 
+	if s.Memory != nil && s.Memory.Save(now, plain, img) != nil {
+		s.Broadcast(ServiceEvent{Type: "memory_error"})
+	}
 	s.RecordActivity("capture", fmt.Sprintf("Captured %dx%d px → %d elements (%d ms)", doc.Width, doc.Height, len(doc.Elements), doc.Metadata.TotalDurationMs))
 	s.Broadcast(ServiceEvent{Type: "capture_complete", Payload: rec})
 

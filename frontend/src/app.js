@@ -1,3 +1,5 @@
+import {paintUpdates} from "./components/updates.js";
+import {renderMemory} from "./pages/memory.js";
 import {renderShell,renderHero} from "./components/shell.js";
 import { renderNotebooks } from "./pages/notebooks.js";
 import { beforeRender } from "./components/motion.js";
@@ -12,7 +14,7 @@ import { renderSettings } from "./pages/settings.js";
 
 const state = {
   page: "dashboard",
-  viewerTab: "visual",
+  viewerTab: "plain",
   selectedCaptureId: null,
   config: {},
   ocr_status: "ready",
@@ -41,6 +43,7 @@ const navItems = [
   { id: "dashboard", label: "Capture", icon: icons.capture },
   { id: "notebooks", label: "Notebooks", icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18m3-13h5m-5 4h3"/></svg>` },
   { id: "viewer", label: "Results", icon: icons.doc },
+  { id: "memory", label:"Screen Memory", icon:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M10 6v4l3 2"/></svg>' },
   { id: "ocr", label: "OCR engines", icon: icons.spark },
   { id: "integrations", label: "Connections", icon: icons.plug },
   { id: "settings", label: "Settings", icon: icons.settings },
@@ -96,11 +99,13 @@ function renderPage() {
   document.documentElement.dataset.theme = state.config?.theme === "light" ? "light" : "dark";
   document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
   const root = document.getElementById("page-root");
+  state.closeMemory?.();
   const finish = beforeRender(root, state);
   renderNav();
   renderBanner();
   const ctx = { state, actions };
   switch (state.page) {
+    case "memory": renderMemory(root,ctx);break;
     case "viewer": renderViewer(root, ctx); break;
     case "notebooks": renderNotebooks(root,ctx);break;
     case "ocr": renderOCREngines(root, ctx); break;
@@ -108,6 +113,7 @@ function renderPage() {
     case "settings": renderSettings(root, ctx); break;
     default: renderDashboard(root, ctx);
   }
+  paintUpdates(state);
   finish();
 }
 
@@ -578,6 +584,7 @@ async function init() {
   }).catch(() => {}); // Setup probes again on demand.
   subscribeEvents((evt) => {
     switch (evt.type) {
+      case "updates": state.updates=evt.payload;paintUpdates(state);break;
       case "desktop_ready":
         document.title = "Pissel";
         break;
@@ -621,8 +628,11 @@ async function init() {
         renderBanner();
         if (state.page === "dashboard") renderPage();
         break;
+      case "memory_error": showToast("Screen Memory couldn’t save this capture.","error");break;
       case "capture_complete":
+        if(state.page==="memory")document.dispatchEvent(new Event("memory-added"));
         if (evt.payload) {
+          state.captureSearch="";
           state.history = [evt.payload, ...state.history.filter((h) => h.id !== evt.payload.id)].slice(0, 20);
           state.selectedCaptureId = evt.payload.id;
           state.ocr_status = "ready";

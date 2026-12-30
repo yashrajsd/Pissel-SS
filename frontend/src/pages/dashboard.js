@@ -20,41 +20,35 @@ export function renderDashboard(container, { state, actions }) {
     <div class="workspace page-enter">
       <section class="capture-surface">
         <div id="hero-slot"></div>
-        <div class="route"></div>
+        ${current?'<div class="route"></div>':""}
       </section>
       ${state.ocr_restore_warning ? '<button type="button" class="setup-note">Using Windows OCR · Set up PaddleOCR &rarr;</button>' : ""}
-      ${offerGPU ? `<aside class="voice-boost" aria-label="Speech acceleration">
-        <svg viewBox="0 0 48 48" aria-hidden="true" fill="currentColor">
-          <path d="M21 3C23 17 28 22 42 24C28 26 23 31 21 45C19 31 14 26 0 24C14 22 19 17 21 3Z"/>
-          <path class="voice-spark" d="M39 1Q40 8 47 9Q40 10 39 17Q38 10 31 9Q38 8 39 1Z"/>
-          <path class="voice-spark" d="M6 34Q7 39 12 40Q7 41 6 46Q5 41 0 40Q5 39 6 34Z"/>
-        </svg>
-        <div><strong>Speed up text-to-speech</strong><p>Use your GPU for faster Kokoro narration on longer reads.</p></div>
-        <button type="button" id="enable-speech-gpu">Enable GPU</button>
-        <button type="button" id="dismiss-speech-gpu" aria-label="Dismiss for this session" title="Dismiss for this session">&times;</button>
-      </aside>` : ""}
-      <div class="session-layout">
+      ${current?`<div class="session-layout">
       <section class="recents">
         <div class="section-heading"><span>Recent captures</span>
           ${current ? `<span class="session-count">${history.length} this session</span>` : ""}
         </div>
-        ${!current ? `<div class="empty-strip">${icons.doc} <span>No captures in this session yet.</span></div>` :
-        `<div class="capture-list">${history.map(c => `
+        ${history.length>1?'<input type="search" id="find-capture" placeholder="Search captured text" aria-label="Search captured text"><p hidden id="no-matches">No matching captures</p>':""}
+        <div class="capture-list">${history.map(c => `
           <div class="capture-line ${current.id === c.id ? "selected" : ""}">
             <button type="button" class="pick-capture" data-select="${esc(c.id)}" aria-pressed="${current.id === c.id}">
               <img src="${esc(api.thumbnailURL(c.id))}" alt="" loading="lazy">
               <span class="capture-title">${esc(title(c))}</span><time>${esc(formatRelative(c.captured_at))}</time>
             </button>
             <button class="quiet-btn" type="button" data-open-capture="${esc(c.id)}" aria-label="Open ${esc(title(c))}">Open ↗</button>
-          </div>`).join("")}</div>`}
+          </div>`).join("")}</div>
       </section>
       <section class="text-peek">
-        ${current ? `
           <div class="section-heading"><span>Text preview</span>
             <button type="button" class="quiet-btn" id="listen-preview">Listen</button>
             <button type="button" class="quiet-btn" id="copy-preview" ${current.plain_text?.trim() ? "" : "disabled"}>${icons.copy} Copy text</button>
           </div>
-          <pre>${esc((current.plain_text || "").trim() || "No text detected.")}</pre>` : `
+          <pre>${esc((current.plain_text || "").trim() || "No text detected.")}</pre>
+
+      </section>
+      </div>
+      `:""}
+      <details class="fold" id="workspace-details"><summary>Capture settings & activity</summary>
           <div class="section-heading"><span>Capture preferences</span></div>
           <button type="button" class="preference-link" data-setting="auto_copy">
             ${icons.copy}<span>Auto-copy</span><strong>${config.auto_copy ? "On" : "Off"}</strong><span aria-hidden="true">&rsaquo;</span>
@@ -64,10 +58,17 @@ export function renderDashboard(container, { state, actions }) {
           </button>
           <button type="button" class="preference-link" data-setting="ocr_language">
             ${icons.doc}<span>OCR language</span><strong>${esc(config.ocr_language || "System default")}</strong><span aria-hidden="true">&rsaquo;</span>
-          </button>`}
-      </section>
-      </div>
-      <details class="fold" id="workspace-details"><summary>More details</summary>
+          </button>      ${offerGPU ? `<aside class="voice-boost" aria-label="Speech acceleration">
+        <svg viewBox="0 0 48 48" aria-hidden="true" fill="currentColor">
+          <path d="M21 3C23 17 28 22 42 24C28 26 23 31 21 45C19 31 14 26 0 24C14 22 19 17 21 3Z"/>
+          <path class="voice-spark" d="M39 1Q40 8 47 9Q40 10 39 17Q38 10 31 9Q38 8 39 1Z"/>
+          <path class="voice-spark" d="M6 34Q7 39 12 40Q7 41 6 46Q5 41 0 40Q5 39 6 34Z"/>
+        </svg>
+        <div><strong>Speed up text-to-speech</strong><p>Use your GPU for faster Kokoro narration on longer reads.</p></div>
+        <button type="button" id="enable-speech-gpu">Enable GPU</button>
+        <button type="button" id="dismiss-speech-gpu" aria-label="Dismiss for this session" title="Dismiss for this session">&times;</button>
+      </aside>` : ""}
+
         <div class="detail-content">
           <p>${esc(engine)} · ${esc(status)} · ${config.developer_mode ? "Developer" : "Standard"} mode</p>
           <p>MCP ${esc(mcp.state)} ${active ? esc(mcp.endpoint) : ""} · ${mcp.clients?.length || 0} sessions · ${mcp.total_calls || 0} calls</p>
@@ -94,7 +95,7 @@ export function renderDashboard(container, { state, actions }) {
       {label:"Capture",title:config.hotkey,run:()=>actions.triggerCapture()},
       {label:"Debug",title:config.debug_hotkey||"Ctrl+Alt+Shift+D",run:()=>startDebug(state,actions)},
       {label:"Translate",title:"Translate to "+(config.translate_language||"English")+" · "+(config.translate_hotkey||"Ctrl+Alt+T"),run:translate},
-      {label:"Explain",title:config.explain?.enabled?"Screen Explain settings · "+(config.explain_hotkey||"Ctrl+Shift+Q"):"Set up Screen Explain",run:()=>actions.showExplainSettings(false)},
+      {label:"Explain",title:config.explain?.enabled?"Explain selection · "+(config.explain_hotkey||"Ctrl+Shift+Q"):"Set up Screen Explain",run:()=>config.explain?.enabled?api.startExplain().catch(err=>showToast(err.message,"error")):actions.showExplainSettings(true)},
       {label:"Notebooks",title:"Open notebooks",run:()=>actions.navigate("notebooks")}
     ]
   });
@@ -130,5 +131,22 @@ export function renderDashboard(container, { state, actions }) {
   click("#qa-copy-md", () => actions.copyCapture(history[0].id, "markdown"));
   container.querySelectorAll("[data-open-capture]").forEach(btn => btn.onclick = () => actions.openCapture(btn.dataset.openCapture));
   container.querySelectorAll("[data-select]").forEach(btn => btn.onclick = () => actions.selectCapture(btn.dataset.select));
-  bindRoute(container, state, current);
+  const search=container.querySelector("#find-capture");
+  if(search){
+    search.value=state.captureSearch||"";
+    search.oninput=()=>{
+      const query=search.value.trim().toLowerCase();
+      state.captureSearch=search.value;
+      let matches=0;
+      container.querySelectorAll(".capture-line").forEach((row,i)=>{
+        const c=history[i];
+        const visible=(c.plain_text||c.markdown||"").toLowerCase().includes(query);
+        row.style.display=visible?"":"none";
+        if(visible)matches++;
+      });
+      container.querySelector("#no-matches").hidden=matches>0;
+    };
+    search.oninput();
+  }
+  if(current)bindRoute(container, state, current);
 }

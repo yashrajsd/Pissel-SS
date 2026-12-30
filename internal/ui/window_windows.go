@@ -67,13 +67,12 @@ func OpenDesktopWindow(url string) error {
 			_ = os.MkdirAll(profileDir, 0o700)
 			cmd := exec.Command(p,
 				"--app="+url,
-				"--window-size=1160,730",
+				"--start-maximized",
 				"--user-data-dir="+profileDir,
 				"--disable-features=msEdgeSidebarV2",
 				"--no-first-run",
 				"--no-default-browser-check",
 			)
-			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 			if err := cmd.Start(); err != nil {
 				return err
 			}

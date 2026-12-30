@@ -27,6 +27,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/mcp"
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
+	"github.com/yashrajsd/pissel/internal/updater"
 )
 
 type pendingApproval struct {
@@ -37,6 +38,7 @@ type pendingApproval struct {
 // Server serves the embedded Pissel desktop frontend
 // and exposes a localhost-only token-protected REST + SSE API backed by app.Service.
 type Server struct {
+	updates          *updater.Manager
 	desktop          desktop
 	windowTitle      string
 	svc              *app.Service
@@ -44,6 +46,7 @@ type Server struct {
 	logger           *slog.Logger
 	token            string
 	requestDebug     func() bool
+	requestExplain   func() bool
 	requestTranslate func() bool
 
 	mu         sync.Mutex
@@ -76,6 +79,7 @@ func NewServer(svc *app.Service, frontendFS fs.FS, logger *slog.Logger) *Server 
 
 // SetDebugHandler connects the authenticated UI to the tray before Start.
 func (s *Server) SetDebugHandler(fn func() bool)     { s.requestDebug = fn }
+func (s *Server) SetExplainHandler(fn func() bool)   { s.requestExplain = fn }
 func (s *Server) SetTranslateHandler(fn func() bool) { s.requestTranslate = fn }
 
 // URL returns the authenticated localhost URL to open in the desktop app window.
@@ -233,6 +237,31 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
 
 	switch {
+	case path == "/memory" && r.Method == http.MethodPost:
+		s.screenMemory(w, r)
+	case path == "/updates" && s.updates != nil && r.Method == http.MethodPost:
+		var in struct{ Action string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil {
+			writeJSON(w, 400, map[string]string{"error": "Invalid update request"})
+			return
+		}
+		var err error
+		switch in.Action {
+		case "check":
+			s.updates.Check()
+		case "enable", "disable":
+			err = s.updates.Automatic(in.Action == "enable")
+		case "install":
+			err = s.updates.Install()
+		default:
+			writeJSON(w, 400, map[string]string{"error": "Unknown update action"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, s.updates.Status())
 	case path == "/speech":
 		s.speech(w, r)
 	case strings.HasPrefix(path, "/notebooks/"):
@@ -280,12 +309,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleState(w)
 	case path == "/events" && r.Method == http.MethodGet:
 		s.handleEvents(w, r)
-	case (path == "/debug" || path == "/translate") && r.Method == http.MethodPost:
+	case (path == "/explain" || path == "/debug" || path == "/translate") && r.Method == http.MethodPost:
 		if !s.svc.Config().Explain.Enabled {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Enable Screen Explain in Settings first."})
 			return
 		}
 		handler := s.requestDebug
+		if path == "/explain" {
+			handler = s.requestExplain
+		}
 		if path == "/translate" {
 			handler = s.requestTranslate
 		}
@@ -367,8 +399,8 @@ func (s *Server) handleState(w http.ResponseWriter) {
 	cfg.AutoStartWindows = settings.IsAutoStartEnabled() || cfg.AutoStartWindows
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"study_pending":        s.svc.StudyStatus().NeedsInput(),
-		"version":              app.Version,
+		"study_pending": s.svc.StudyStatus().NeedsInput(),
+		"version":       app.Version, "updates": s.updateStatus(),
 		"config":               cfg,
 		"ocr_status":           s.svc.OCRStatus(),
 		"ocr_active_engine":    s.svc.OCRManager().ActiveID(),
@@ -547,10 +579,13 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 		}
 		s.svc.RecordActivity("capture", fmt.Sprintf("Saved %s to %s", format, outPath))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": outPath})
-	case action == "debug" && r.Method == http.MethodPost:
+	case (action == "debug" || action == "ask") && r.Method == http.MethodPost:
 		w.Header().Set("Cache-Control", "no-store")
 		cfg := s.svc.Config().Explain
-		var consent struct{ Provider, Model, Input, Text string }
+		var consent struct {
+			Provider, Model, Input, Text, Question string
+			Sources                                []string
+		}
 		if !cfg.Enabled || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&consent) != nil || consent.Provider != cfg.Provider || consent.Model != cfg.Model {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Check Screen Explain settings and confirm the current provider."})
 			return
@@ -562,10 +597,23 @@ func (s *Server) handleCaptureRoutes(w http.ResponseWriter, r *http.Request, res
 		}
 		mode := s.svc.Config().CaptureInput
 		if (mode != "ask" && mode != consent.Input) || (consent.Input != "image" && consent.Input != "ocr") {
-			writeJSON(w, 400, map[string]string{"error": "Choose the current debug input mode."})
+			writeJSON(w, 400, map[string]string{"error": "Choose the current capture input mode."})
 			return
 		}
 		var report string
+		if action == "ask" {
+			if consent.Input == "image" {
+				report, err = cfg.AskCapture(r.Context(), key, consent.Question, nil, rec.Image)
+			} else {
+				report, err = cfg.AskCapture(r.Context(), key, consent.Question, consent.Sources, nil)
+			}
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, 200, map[string]string{"answer": report})
+			return
+		}
 		if consent.Input == "ocr" {
 			report, err = cfg.DebugText(r.Context(), consent.Text, key)
 		} else {
@@ -1271,4 +1319,17 @@ func isLocalOrigin(origin string) bool {
 	}
 	h := strings.ToLower(u.Hostname())
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+func (s *Server) EnableUpdates(ctx context.Context, stop func()) {
+	s.updates = updater.New(ctx, app.Version, func(status updater.Status) {
+		s.svc.Broadcast(app.ServiceEvent{Type: "updates", Payload: status})
+	}, stop)
+	go s.updates.Run()
+}
+func (s *Server) updateStatus() any {
+	if s.updates == nil {
+		return nil
+	}
+	return s.updates.Status()
 }

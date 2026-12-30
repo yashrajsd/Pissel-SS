@@ -2,7 +2,11 @@
 [Setup]
 AppId={{8D64A6C1-43D9-4F02-9B2C-1E2F3A4B5C6D}
 AppName=Pissel
-AppVersion=0.1.0
+#ifndef PisselVersion
+#define PisselVersion "0.2.4"
+#endif
+AppVersion={#PisselVersion}
+VersionInfoVersion={#PisselVersion}.0
 AppPublisher=Yashraj Deshmukh
 AppPublisherURL=https://github.com/yashrajsd/Pissel-SS
 DefaultDirName={localappdata}\Programs\Pissel
@@ -32,6 +36,7 @@ OutputBaseFilename=Pissel-Smoke
 Source: "..\bin\Pixel-GPU\Pixel.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\bin\Pixel-GPU\voices\*"; DestDir: "{app}\voices"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\MEMORY-NOTICES.txt"; DestDir: "{app}"; DestName: "MEMORY-NOTICES.txt"; Flags: ignoreversion
 
 #ifndef SmokeTest
 [Tasks]
@@ -42,6 +47,35 @@ Name: "{group}\Pissel"; Filename: "{app}\Pixel.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\Pissel"; Filename: "{app}\Pixel.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\Pixel.exe"; WorkingDir: "{app}"; Flags: nowait; Check: IsUpdate
 Filename: "{app}\Pixel.exe"; WorkingDir: "{app}"; Description: "Launch Pissel"; Flags: nowait postinstall skipifsilent
 #endif
 
+
+[Code]
+function OpenProcess(Access: LongWord; Inherit: Boolean; PID: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(ProcessHandle: THandle; Timeout: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsUpdate: Boolean;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:PISSELPID|0}'), 0) > 0;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ProcessHandle: THandle;
+begin
+  Result := '';
+  if not IsUpdate then Exit;
+  ProcessHandle := OpenProcess($00100000, False, StrToInt(ExpandConstant('{param:PISSELPID|0}')));
+  if ProcessHandle <> 0 then
+  begin
+    if WaitForSingleObject(ProcessHandle, 60000) <> 0 then
+      Result := 'Pissel is still closing. Exit Pissel and retry.';
+    CloseHandle(ProcessHandle);
+  end;
+end;

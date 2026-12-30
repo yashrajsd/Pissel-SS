@@ -13,7 +13,7 @@ import (
 )
 
 // Version is the application version (overridable at link time via -ldflags).
-var Version = "0.1.0"
+var Version = "0.2.4"
 
 // ExportFormat identifies the default clipboard/export format.
 type ExportFormat string

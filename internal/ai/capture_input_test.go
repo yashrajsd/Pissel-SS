@@ -50,3 +50,33 @@ func TestOCRInputNeverAttachesImage(t *testing.T) {
 		t.Fatal(err, calls, n)
 	}
 }
+
+func TestAskCaptureSources(t *testing.T) {
+	old := visionClient
+	defer func() { visionClient = old }()
+	calls := 0
+	visionClient = &http.Client{Transport: visionTransport(func(r *http.Request) (*http.Response, error) {
+		data, _ := io.ReadAll(r.Body)
+		calls++
+		if strings.Contains(string(data), "image_url") || !strings.Contains(string(data), "source A") || !strings.Contains(string(data), "source B") {
+			t.Fatal("incorrect sources")
+		}
+		return mockCatalog(200, `{"choices":[{"message":{"content":"Comparison"}}]}`), nil
+	})}
+	c := ExplainConfig{Provider: "ollama", Enabled: true, Model: "sample"}
+	for _, sources := range [][]string{nil, {" "}, {"a", "b", "c", "d", "e", "f"}, {strings.Repeat("a", 96001)}} {
+		if _, err := c.AskCapture(context.Background(), "", "compare", sources, nil); err == nil {
+			t.Fatal("accepted invalid sources")
+		}
+	}
+	answer, err := c.AskCapture(context.Background(), "", "compare", []string{"source A", "source B"}, nil)
+	if err != nil || answer != "Comparison" || calls != 1 {
+		t.Fatal(answer, err, calls)
+	}
+
+	c.Provider = "openai"
+	answer, err = c.AskMemory(context.Background(), "fake", "compare", []string{"source A", "source B"})
+	if err != nil || answer != "Comparison" || calls != 2 {
+		t.Fatal(answer, err, calls)
+	}
+}

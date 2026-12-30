@@ -36,3 +36,15 @@ All paragraph boundary checks are dimensionless (normalized to effective line he
 - MCP does not directly insert text into arbitrary IDE chat boxes; **Send to AI** copies formatted context to the clipboard for immediate paste while also exposing it via `get_last_capture`.
 - When running inside a non-interactive environment, live desktop window rendering, mouse dragging on the overlay, tray menu clicks, and real VS Code/Cursor/Claude reload checks must be verified manually on an interactive Windows desktop.
 - Dark mode is intentionally disabled/planned; light theme is the default.
+
+## Windows updates
+
+Installed copies of Pissel v0.2.0 and later check the public GitHub repository for the latest stable release shortly after startup and every 12 hours. Settings lets you disable automatic checks and downloads or check manually. Updates use the full installer, so the first download can be large. Pissel verifies the GitHub asset size and SHA-256 digest during download and again before launch. Only choose Restart and update after saving any session-only work.
+
+### Maintaining releases
+
+Build on Windows x64 with Go, the existing voice bundle in bin/Pixel-GPU/voices and Inno Setup (ISCC on PATH or bin/setup-tools/compiler/ISCC.exe). Use a clean checkout with the current frontend bundles and Windows icon resources prepared. Keep the same installer AppId and update restart handling.
+
+- Build and test locally with `.\scripts\release.ps1 -Version 0.2.1`.
+- To publish, push the reviewed commit first. With GitHub CLI authenticated as a maintainer, run `.\scripts\release.ps1 -Version 0.2.1 -Publish`. Choose a fresh increasing version for each release.
+- Alternatively, create a public stable release at that commit with the matching tag (for example v0.2.1) and attach bin/Pissel-Setup-x64.exe under its exact filename. The updater requires GitHub's SHA-256 asset digest. Keep the repository and release privileges protected since this digest comes from the same GitHub release as the binary.

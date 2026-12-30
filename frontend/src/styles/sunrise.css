@@ -31,24 +31,54 @@ body {
   border-right: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 .sideDock .brand {
-  padding: 2px 10px 6px;
-}
-.sideDock .brand-name {
-  font-weight: 700;
-  font-size: 21px;
-  letter-spacing: -0.055em;
-}
-#app .sideDock .brand-mark {
-  width: 21px;
-  height: 27px;
+  gap: 6px;
   color: var(--text-primary);
-  background: transparent;
-  border-radius: 0;
-  box-shadow: none;
-  image-rendering: pixelated;
+  padding: 0 10px;
+  flex: none;
 }
-[data-theme="dark"] #app .sideDock .brand-mark {
-  color: #fff;
+.wordmark { width: 68px; height: 22px; }
+.dock-kitten { width: 24px; height: 22px; overflow: visible; pointer-events: bounding-box; }
+.kit-head,.kit-hop,.kit-blink,.kit-tail { transform-box: fill-box; transform-origin: center; }
+.kit-hop { transform-origin: 50% 100%; }
+.kit-tail { transform-origin: 0 90%; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.reduced-motion) .kit-head {animation: kit-nod 6s ease-in-out infinite}
+  body:not(.reduced-motion) .kit-hop {animation: kit-wander 9s ease-in-out infinite}
+  body:not(.reduced-motion) .kit-blink {animation: kit-blink 5.3s ease-in-out infinite}
+  body:not(.reduced-motion) .kit-tail {animation: kit-tail 2.2s ease-in-out infinite alternate}
+  body:not(.reduced-motion) .dock-kitten:hover .kit-hop {animation-play-state: paused}
+  body:not(.reduced-motion) .dock-kitten:hover .kit-greeting {animation: kit-greet .72s ease-in-out}
+  body:not(.reduced-motion) .dock-kitten:hover .kit-heart {animation: kit-love 1.15s ease-out}
+}
+@keyframes kit-nod {
+  0%,100%{transform:translateY(1px) rotate(-4deg)}
+  38%{transform:translateY(-2px) rotate(5deg)}
+  70%{transform:translateY(0) rotate(-8deg)}
+}
+@keyframes kit-wander {
+  0%,26%,100%{transform:translateX(0)}
+  30%{transform:translate(12px,-9px) rotate(4deg)}
+  34%,62%{transform:translateX(23px)}
+  67%{transform:translate(9px,-8px) rotate(-6deg)}
+  72%,88%{transform:translateX(-4px)}
+}
+@keyframes kit-blink {
+  0%,38%,42%,83%,87%,100%{transform:scaleY(1)}
+  40%,85%{transform:scaleY(.08)}
+}
+@keyframes kit-tail {to{transform:rotate(22deg)}}
+.kit-greeting,.kit-heart {transform-box:fill-box;transform-origin:center;pointer-events:none}
+.kit-heart {opacity:0}
+@keyframes kit-greet {
+  14% {transform:scale(1.08,.85) translateY(5px)}
+  38% {transform:translateY(-17px) rotate(-12deg) scale(1.12)}
+  60% {transform:translateY(2px) rotate(6deg)}
+  79% {transform:translateY(-6px) rotate(-4deg)}
+}
+@keyframes kit-love {
+  0%,12% {opacity:0;transform:translate(-12px,16px) scale(.3)}
+  32%,60% {opacity:1;transform:translateY(-7px) scale(1.2)}
+  100% {opacity:0;transform:translate(6px,-29px) scale(.85)}
 }
 .dockNav {
   display: grid;
@@ -127,7 +157,7 @@ body {
   flex: none;
 }
 #page-root[data-page="dashboard"] {
-  padding: 16px clamp(16px, 2vw, 32px) 32px;
+  padding: 30px clamp(16px, 2vw, 32px) 32px;
 }
 .workspace .capture-surface {
   border: 0;
@@ -246,6 +276,7 @@ body {
   margin-top: clamp(32px, 4vw, 60px);
 }
 .toolRail:before {
+  pointer-events: none;
   content: "";
   position: absolute;
   top: 27px;
@@ -282,6 +313,7 @@ body {
   place-items: center;
 }
 .toolRail i {
+  pointer-events: none;
   position: absolute;
   width: 17px;
   height: 17px;
@@ -349,9 +381,10 @@ body {
     padding: 14px 8px;
     align-items: center;
   }
-  .sideDock .brand {
-    padding: 0 0 6px;
-  }
+  .sideDock .brand { flex-direction:column-reverse; gap:3px; padding:0; }
+  .sideDock .wordmark {width:51px;height:auto}
+  .sideDock .dock-kitten {width:18px;height:16.5px}
+  .sideDock .brand .kit-hop {animation:none !important}
   .sideDock .tabName {
     display: none;
   }

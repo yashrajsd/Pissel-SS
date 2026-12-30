@@ -1,6 +1,6 @@
 # Builds Pissel Windows executables (GUI tray + CLI).
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.2.4",
     [string]$OutDir = "bin"
 )
 

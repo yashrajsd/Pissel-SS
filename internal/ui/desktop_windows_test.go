@@ -42,6 +42,27 @@ func TestEdgeDesktopReuse(t *testing.T) {
 		t.Fatal("could not identify the test app window")
 	}
 	defer desktopUser.NewProc("PostMessageW").Call(w.hwnd, 0x10, 0, 0)
+	checkMax := func() {
+		t.Helper()
+		for i := 0; i < 40; i++ {
+			if maximized, _, _ := desktopUser.NewProc("IsZoomed").Call(w.hwnd); maximized != 0 {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("window did not maximize")
+	}
+	checkMax()
+	desktopUser.NewProc("ShowWindowAsync").Call(w.hwnd, 0)
+	time.Sleep(350 * time.Millisecond)
+	if !w.focus() {
+		t.Fatal("could not focus hidden window")
+	}
+	time.Sleep(450 * time.Millisecond)
+	if visible, _, _ := desktopUser.NewProc("IsWindowVisible").Call(w.hwnd); visible == 0 {
+		t.Fatal("hidden window was not shown")
+	}
+	checkMax()
 	desktopUser.NewProc("ShowWindowAsync").Call(w.hwnd, 6)
 	time.Sleep(350 * time.Millisecond)
 	if minimized, _, _ := desktopUser.NewProc("IsIconic").Call(w.hwnd); minimized == 0 {
@@ -55,4 +76,5 @@ func TestEdgeDesktopReuse(t *testing.T) {
 	if minimized, _, _ := desktopUser.NewProc("IsIconic").Call(w.hwnd); minimized != 0 {
 		t.Fatal("not restored")
 	}
+	checkMax()
 }

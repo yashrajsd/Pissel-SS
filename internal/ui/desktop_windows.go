@@ -37,7 +37,11 @@ func (w *desktopWindow) attach(title string) {
 		var text [256]uint16
 		desktopUser.NewProc("GetWindowTextW").Call(hwnd, uintptr(unsafe.Pointer(&text[0])), uintptr(len(text)))
 		if strings.Contains(syscall.UTF16ToString(text[:]), title) {
-			*w = desktopWindow{hwnd, windowPID(hwnd)}
+			next := desktopWindow{hwnd, windowPID(hwnd)}
+			if *w != next {
+				*w = next
+				w.maximize()
+			}
 			// WM_SETICON for the Edge app window, with a bounded wait.
 			large, small := brand.Icons()
 			for kind, icon := range []uintptr{small, large} {
@@ -54,9 +58,12 @@ func (w desktopWindow) focus() bool {
 	if w.pid == 0 || windowPID(w.hwnd) != w.pid {
 		return false
 	}
-	if iconic, _, _ := desktopUser.NewProc("IsIconic").Call(w.hwnd); iconic != 0 {
-		desktopUser.NewProc("ShowWindowAsync").Call(w.hwnd, 9)
-	}
+	w.maximize()
 	desktopUser.NewProc("SetForegroundWindow").Call(w.hwnd)
 	return true
+}
+
+// SW_MAXIMIZE restores hidden and minimized windows as well as normal ones.
+func (w desktopWindow) maximize() {
+	desktopUser.NewProc("ShowWindowAsync").Call(w.hwnd, 3)
 }

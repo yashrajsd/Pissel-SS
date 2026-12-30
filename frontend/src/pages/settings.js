@@ -22,6 +22,7 @@ export function renderSettings(container, ctx) {
         <button class="btn btn-primary" id="settings-save-btn" type="button">${icons.save} Save Changes</button>
       </div>
 
+      <div id="update-panel"></div>
       <form id="settings-form">
         <div class="card settings-group appearance-row">
           <div class="section-heading">Appearance</div>
