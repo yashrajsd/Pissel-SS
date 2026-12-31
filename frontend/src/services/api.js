@@ -14,6 +14,7 @@ async function request(path, options = {}) {
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
+  if (res.ok && res.headers.get("Content-Type")==="image/gif") return res.blob();
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -28,6 +29,7 @@ export const api = {
   voices: () => request("/speech?voices"),
   speech: body => request("/speech",body ? {method:"POST",body,keepalive:Boolean(body.Stop)} : {}),
   update: action=>request("/updates",{method:"POST",body:{action}}),
+  gif: (action,options={})=>request("/gif",{method:"POST",body:{action,...options}}),
   memory: (body,signal)=>request("/memory",{method:"POST",body,signal}),
   notebooks: (path, body) => request("/notebooks/" + path, body ? { method: "POST", body } : {}),
   thumbnailURL: (id) => `/api/captures/${encodeURIComponent(id)}/thumbnail?token=${encodeURIComponent(sessionToken)}`,

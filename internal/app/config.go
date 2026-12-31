@@ -10,10 +10,11 @@ import (
 
 	"github.com/yashrajsd/pissel/internal/ai"
 	"github.com/yashrajsd/pissel/internal/document"
+	"github.com/yashrajsd/pissel/internal/jelly"
 )
 
 // Version is the application version (overridable at link time via -ldflags).
-var Version = "0.2.4"
+var Version = "0.2.9"
 
 // ExportFormat identifies the default clipboard/export format.
 type ExportFormat string
@@ -60,10 +61,12 @@ type OCRConfig struct {
 
 // Config holds user-configurable settings for Pissel.
 type Config struct {
+	Character         jelly.Style                `json:"character"`
 	NoteMode          string                     `json:"note_mode"`
 	Hotkey            string                     `json:"hotkey"`
 	ExplainHotkey     string                     `json:"explain_hotkey"`
 	DebugHotkey       string                     `json:"debug_hotkey"`
+	GuideHotkey       string                     `json:"guide_hotkey"`
 	TranslateHotkey   string                     `json:"translate_hotkey"`
 	TranslateLanguage string                     `json:"translate_language"`
 	StudyHotkey       string                     `json:"study_hotkey"`
@@ -92,11 +95,13 @@ type Config struct {
 // DefaultConfig returns safe, offline-first defaults.
 func DefaultConfig() Config {
 	return Config{
+		Character:       jelly.Style{Color: "ff6386", Eyes: "mono", Feature: "nub"},
 		NoteMode:        "summarizer",
 		CaptureInput:    inputAsk,
 		Hotkey:          "Ctrl+Shift+X",
 		ExplainHotkey:   "Ctrl+Shift+Q",
 		DebugHotkey:     "Ctrl+Alt+Shift+D",
+		GuideHotkey:     "Ctrl+Shift+Space",
 		StudyHotkey:     "Ctrl+Shift+A",
 		TranslateHotkey: "Ctrl+Alt+T", TranslateLanguage: "English",
 		DefaultFormat:    FormatMarkdown,
@@ -162,6 +167,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	// A saved engine must not inherit the default Paddle model.
 	cfg.OCR = OCRConfig{}
+	cfg.GuideHotkey = ""
 	cfg.TranslateHotkey = "" // Preserve existing shortcuts when upgrading.
 	saved := diskConfig{Config: cfg}
 	if err := json.Unmarshal(data, &saved); err != nil {
@@ -201,6 +207,7 @@ func SaveConfig(path string, cfg Config) error {
 
 // Normalize fills in empty or invalid values with safe defaults.
 func (c *Config) Normalize() {
+	c.Character.Normalize()
 	if c.NoteMode != "developer" && c.NoteMode != "learning" {
 		c.NoteMode = "summarizer"
 	}
@@ -230,6 +237,21 @@ func (c *Config) Normalize() {
 		for _, combo := range []string{defaults.TranslateHotkey, "Ctrl+Alt+Shift+T", "Ctrl+Alt+Y", "Ctrl+Alt+U", "Ctrl+Alt+I"} {
 			c.TranslateHotkey = combo
 			_, id, _ := c.shortcuts()[4].parse()
+			if !used[id] {
+				break
+			}
+		}
+	}
+	c.GuideHotkey = strings.TrimSpace(c.GuideHotkey)
+	if c.GuideHotkey == "" {
+		used := map[uintptr]bool{}
+		for _, k := range c.shortcuts() {
+			_, id, _ := k.parse()
+			used[id] = true
+		}
+		for _, combo := range []string{defaults.GuideHotkey, "Ctrl+Alt+Space", "Ctrl+Alt+G", "Ctrl+Shift+G", "Alt+Shift+G", "Ctrl+Alt+Shift+G"} {
+			c.GuideHotkey = combo
+			_, id, _ := commandKey{"Guide", combo}.parse()
 			if !used[id] {
 				break
 			}

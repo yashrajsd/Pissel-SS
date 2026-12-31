@@ -1,3 +1,5 @@
+import { showCharacter } from "./components/character.js";
+import {renderGif} from "./pages/gif.js";
 import {paintUpdates} from "./components/updates.js";
 import {renderMemory} from "./pages/memory.js";
 import {renderShell,renderHero} from "./components/shell.js";
@@ -44,6 +46,7 @@ const navItems = [
   { id: "notebooks", label: "Notebooks", icon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18m3-13h5m-5 4h3"/></svg>` },
   { id: "viewer", label: "Results", icon: icons.doc },
   { id: "memory", label:"Screen Memory", icon:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M10 6v4l3 2"/></svg>' },
+  { id:"gif", label:"GIF Maker", icon:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4z"/></svg>' },
   { id: "ocr", label: "OCR engines", icon: icons.spark },
   { id: "integrations", label: "Connections", icon: icons.plug },
   { id: "settings", label: "Settings", icon: icons.settings },
@@ -96,15 +99,18 @@ function renderBanner() {
 
 function renderPage() {
   if(state.noteEditor && state.page==="notebooks")return;
+  showCharacter(state.config?.character);
   document.documentElement.dataset.theme = state.config?.theme === "light" ? "light" : "dark";
   document.body.classList.toggle("reduced-motion", Boolean(state.config?.reduced_motion));
   const root = document.getElementById("page-root");
+  state.closeGif?.();
   state.closeMemory?.();
   const finish = beforeRender(root, state);
   renderNav();
   renderBanner();
   const ctx = { state, actions };
   switch (state.page) {
+    case "gif": renderGif(root,ctx);break;
     case "memory": renderMemory(root,ctx);break;
     case "viewer": renderViewer(root, ctx); break;
     case "notebooks": renderNotebooks(root,ctx);break;

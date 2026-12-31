@@ -74,6 +74,7 @@ const (
 	menuDebug     = 1012
 	menuStudy     = 1013
 	menuTranslate = 1014
+	menuGuide     = 1015
 	wmShortcuts   = 0x8000 + 43
 	menuExplain   = 1011
 
@@ -406,7 +407,7 @@ func (t *TrayApp) showContextMenu(hwnd uintptr) {
 }
 
 func (t *TrayApp) handleCommand(cmd int) {
-	if (cmd == menuTranslate || cmd == menuExplain || cmd == menuDebug) && !t.service.Config().Explain.Enabled {
+	if (cmd == menuGuide || cmd == menuTranslate || cmd == menuExplain || cmd == menuDebug) && !t.service.Config().Explain.Enabled {
 		t.Notify("Set up AI shortcuts", "Enable Screen Explain in Settings to use this command.")
 		t.mu.Lock()
 		open := t.openUI
@@ -426,6 +427,8 @@ func (t *TrayApp) handleCommand(cmd int) {
 		if fn != nil {
 			go fn("")
 		}
+	case menuGuide:
+		t.startGuide()
 	case menuTranslate:
 		t.startExplainAsync(menuTranslate)
 	case menuStudy:

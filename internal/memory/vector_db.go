@@ -56,26 +56,35 @@ func readVectors(raw []byte, hash [32]byte, text string) ([]passage, bool) {
 
 // Hydrate once, and only for a real text query. The in-memory flat index
 // performs exact cosine search over normalized vectors without external RPC.
-func (s *Store) syncVectors() {
+func (s *Store) syncVectors(limit int) (more bool) {
 	if s.vectors == nil {
 		s.vectors = make(map[string][]passage)
 	}
-	if len(s.vectors) == len(s.index) {
-		return
+	if s.persisted == nil {
+		s.persisted = make(map[string]bool)
 	}
+	if len(s.persisted) == len(s.index) {
+		return false
+	}
+	pending := make(map[string][]passage)
+	count := 0
 	err := s.vectorTx(func(b *bolt.Bucket) error {
 		for id, e := range s.index {
-			if _, ok := s.vectors[id]; ok {
+			if s.persisted[id] {
 				continue
 			}
+			if limit > 0 && count >= limit {
+				break
+			}
+			count++
 			hash := sha256.Sum256([]byte(e.Text))
 			key := []byte(id)
 			if rows, ok := readVectors(b.Get(key), hash, e.Text); ok {
-				s.vectors[id] = rows
+				pending[id] = rows
 				continue
 			}
 			rows := passages(e.Text)
-			s.vectors[id] = rows
+			pending[id] = rows
 			buf, err := binary.Append(hash[:], binary.LittleEndian, rows)
 			if err != nil {
 				return err
@@ -91,15 +100,29 @@ func (s *Store) syncVectors() {
 		return nil
 	})
 	if err != nil {
-		for id, e := range s.index {
-			if _, ok := s.vectors[id]; !ok {
-				s.vectors[id] = passages(e.Text)
+		// A failed transaction rolls back every write. Keep computed vectors
+		// usable for this session, and retry persistence on the next sync.
+		for id, rows := range pending {
+			s.vectors[id] = rows
+		}
+		if limit == 0 {
+			for id, e := range s.index {
+				if _, ok := s.vectors[id]; !ok {
+					s.vectors[id] = passages(e.Text)
+				}
 			}
 		}
+		return false
 	}
+	for id, rows := range pending {
+		s.vectors[id] = rows
+		s.persisted[id] = true
+	}
+	return len(s.persisted) < len(s.index)
 }
 func (s *Store) dropVectors(id string) error {
 	delete(s.vectors, id)
+	delete(s.persisted, id)
 	if _, err := os.Stat(s.vectorPath()); os.IsNotExist(err) {
 		return nil
 	}

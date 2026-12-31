@@ -69,6 +69,18 @@ func (c *explainCard) buttons() []cardButton {
 		out = append(out, cardButton{id, caption, left, top, right, top + px(36), bg, fg})
 	}
 	add("close", "\u00d7", end-px(36), px(13), end, surface, white)
+	if g := c.guide; g != nil {
+		if g.pending == nil {
+			if len(g.steps) > 0 {
+				add("reset", "New goal", px(20), bottom-px(36), px(115), surface, white)
+			}
+			if g.index > 0 {
+				add("back", "Back", px(123), bottom-px(36), px(200), surface, white)
+			}
+			add("next", g.caption(), end-px(157), bottom-px(36), end, accent, ink)
+		}
+		return out
+	}
 	if c.book != nil {
 		c.bookControls(add)
 		return out
@@ -157,6 +169,10 @@ func (c *explainCard) click(x, y int) {
 		procPostMessageW.Call(c.panel, wmClose, 0, 0)
 		return
 	}
+	if c.guide != nil {
+		c.guide.action(c, b.id)
+		return
+	}
 	if b.id == "listen" {
 		c.toggleReading()
 		return
@@ -219,7 +235,10 @@ var setBackgroundMode = gdi32.NewProc("SetBkMode")
 func (c *explainCard) paintDebug(dc uintptr, label func(string, int, int, int, uintptr, uintptr, uintptr)) {
 	px := c.px
 	setBackgroundMode.Call(dc, 1)
-	if c.book != nil {
+	if g := c.guide; g != nil {
+		label(c.title, px(20), px(15), c.w-px(70), c.heading, 0xffd0bc, 0)
+		label("Visible area incl. overlaps → "+g.config.Provider+"   ·   Hide secrets", px(20), c.h-px(91), c.w-px(16), c.font, 0xccc4bb, 0)
+	} else if c.book != nil {
 		c.paintBook(label)
 	} else if c.review != nil {
 		label(c.title, px(20), px(15), c.w-px(70), c.heading, 0xffd0bc, 0)

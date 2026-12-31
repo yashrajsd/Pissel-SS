@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -95,7 +96,7 @@ func showSaveDialog(filter, defExt, defaultName string) string {
 	defU16, _ := syscall.UTF16FromString(defaultName)
 	copy(buf, defU16)
 
-	filterU16 := syscall.StringToUTF16(filter)
+	filterU16 := utf16.Encode([]rune(filter + "\x00\x00"))
 	extU16, _ := syscall.UTF16PtrFromString(defExt)
 	titleU16, _ := syscall.UTF16PtrFromString(fmt.Sprintf("Save %s Export", defExt))
 
@@ -105,7 +106,7 @@ func showSaveDialog(filter, defExt, defaultName string) string {
 		lpstrFile:   &buf[0],
 		nMaxFile:    uint32(len(buf)),
 		lpstrTitle:  titleU16,
-		flags:       ofnOverwritePrompt | ofnPathMustExist,
+		flags:       ofnOverwritePrompt | ofnPathMustExist | 0x8,
 		lpstrDefExt: extU16,
 	}
 	ok, _, _ := procGetSaveFileName.Call(uintptr(unsafe.Pointer(&ofn)))

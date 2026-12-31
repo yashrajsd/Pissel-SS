@@ -14,6 +14,7 @@ func (s *Server) screenMemory(w http.ResponseWriter, r *http.Request) {
 		Sources                            []string
 		Offset                             int
 		Import                             bool
+		PinnedOnly, Pinned                 bool
 	}
 	fail := func(msg string) { writeJSON(w, 400, map[string]string{"error": msg}) }
 	m := s.svc.Memory
@@ -22,6 +23,10 @@ func (s *Server) screenMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Action {
+	case "status":
+		indexed, total := m.IndexStatus()
+		writeJSON(w, 200, map[string]any{"indexed": indexed, "queued": total})
+		return
 	case "answer":
 		cfg := s.svc.Config().Explain
 		if !cfg.Enabled || cfg.Provider != in.Provider || cfg.Model != in.Model {
@@ -48,6 +53,12 @@ func (s *Server) screenMemory(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"image": data})
 		return
+	case "pin":
+		if err := m.Pin(in.ID, in.Pinned); err != nil {
+			fail("Could not save this pin.")
+			return
+		}
+		in.ID = ""
 	case "clear":
 		if in.ID != "confirm-clear" || m.Clear() != nil {
 			fail("Unable to clear memory.")
@@ -85,7 +96,7 @@ func (s *Server) screenMemory(w http.ResponseWriter, r *http.Request) {
 		fail("Enter a question.")
 		return
 	}
-	hits, total, count, err := m.Search(in.Query, in.ID, ask, in.Offset)
+	hits, total, count, err := m.Search(in.Query, in.ID, ask, in.Offset, in.PinnedOnly)
 	if err != nil {
 		fail("Cannot read local memory.")
 		return
@@ -95,5 +106,6 @@ func (s *Server) screenMemory(w http.ResponseWriter, r *http.Request) {
 			hits[i].Text = ""
 		}
 	}
-	writeJSON(w, 200, map[string]any{"items": hits, "total": total, "count": count, "enabled": m.Enabled()})
+	indexed, queued := m.IndexStatus()
+	writeJSON(w, 200, map[string]any{"items": hits, "total": total, "count": count, "enabled": m.Enabled(), "indexed": indexed, "queued": queued})
 }

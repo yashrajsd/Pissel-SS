@@ -12,13 +12,14 @@ type commandKey struct {
 	combo string
 }
 
-func (c Config) shortcuts() [5]commandKey {
-	return [5]commandKey{
+func (c Config) shortcuts() [6]commandKey {
+	return [6]commandKey{
 		{"Capture region", c.Hotkey},
 		{"Screen Explain", c.ExplainHotkey},
 		{"Debug error", c.DebugHotkey},
 		{"Add study note", c.StudyHotkey},
 		{"Smart Screen Translator", c.TranslateHotkey},
+		{"Pissel Guide", c.GuideHotkey},
 	}
 }
 

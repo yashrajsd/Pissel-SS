@@ -3,6 +3,7 @@ import { escapeHTML } from "./ui.js";
 const commands = [
   ["hotkey", "Capture region", "Ctrl+Shift+X"],
   ["explain_hotkey", "Screen Explain", "Ctrl+Shift+Q"],
+  ["guide_hotkey", "Pissel Guide", "Ctrl+Shift+Space"],
   ["debug_hotkey", "Debug error", "Ctrl+Alt+Shift+D"],
   ["translate_hotkey", "Smart Screen Translator", "Ctrl+Alt+T"],
   ["study_hotkey", "Add study note", "Ctrl+Shift+A"],
@@ -13,7 +14,7 @@ export function shortcutSettings(config) {
     <div class="section-heading"><span>Global shortcuts</span>
       <button type="button" class="btn btn-sm" id="shortcut-defaults">Restore defaults</button>
     </div>
-    <p class="setting-desc">Type a shortcut or click Record and press the keys. Enable Screen Explain for AI commands. Exit older tray copies if a shortcut is busy.</p>
+    <p class="setting-desc">Type a shortcut or click Record and press the keys. Enable Screen Explain for AI commands. Use Guide in the window where you need help. Exit older tray copies if a shortcut is busy.</p>
     ${commands.map(([field,label,fallback]) => `
       <div class="setting-row">
         <label for="shortcut-${field}" class="setting-title">${label}</label>

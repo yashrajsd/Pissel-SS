@@ -1,3 +1,4 @@
+import { characterMenu, bindCharacter } from "../components/character.js";
 import { voiceSettings } from "../components/speech.js";
 import { shortcutSettings, bindShortcuts } from "../components/shortcuts.js";
 import { bindVisionSetup } from "../components/vision-setup.js";
@@ -33,6 +34,7 @@ export function renderSettings(container, ctx) {
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Light</label>
           </div>
         </div>
+        ${characterMenu(cfg.character)}
         <div class="card settings-group voice-settings">
           <div class="setting-row">
             <div><div class="setting-title">Read aloud</div>
@@ -213,6 +215,7 @@ export function renderSettings(container, ctx) {
     if (input?.closest(".switch") && title) input.setAttribute("aria-label", title.textContent);
   });
   voiceSettings(form,cfg.speech_voice);
+  const readCharacter = bindCharacter(form);
   const readShortcuts = bindShortcuts(form);
   bindVisionSetup(form, explain);
   form.addEventListener("submit", event => { event.preventDefault(); save(); });
@@ -240,6 +243,7 @@ export function renderSettings(container, ctx) {
       auto_start_windows: f.auto_start_windows.checked,
       reduced_motion: f.reduced_motion.checked,
       theme: f.theme.value,
+      character: readCharacter(),
       speech_voice: f.speech_voice.value,
       speech_gpu: f.speech_gpu.checked,
       translate_language: f.translate_language.value.trim() || "English",

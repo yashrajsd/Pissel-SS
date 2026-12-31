@@ -75,11 +75,13 @@ func BenchmarkWarmSearch(b *testing.B) {
 	s := New(b.TempDir())
 	s.index = map[string]Entry{}
 	s.vectors = map[string][]passage{}
+	s.persisted = map[string]bool{}
 	for i := 0; i < 10000; i++ {
 		id := fmt.Sprint(i)
 		text := "Workshop schedule and meeting notes " + id
 		s.index[id] = Entry{id, time.Now(), text}
 		s.vectors[id] = passages(text)
+		s.persisted[id] = true
 	}
 	s.Search("project planning", "", false, 0)
 	b.ResetTimer()

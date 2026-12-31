@@ -3,7 +3,7 @@
 AppId={{8D64A6C1-43D9-4F02-9B2C-1E2F3A4B5C6D}
 AppName=Pissel
 #ifndef PisselVersion
-#define PisselVersion "0.2.4"
+#define PisselVersion "0.2.9"
 #endif
 AppVersion={#PisselVersion}
 VersionInfoVersion={#PisselVersion}.0

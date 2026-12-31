@@ -24,6 +24,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/internal/handoff"
 	"github.com/yashrajsd/pissel/internal/integration"
+	"github.com/yashrajsd/pissel/internal/jelly"
 	"github.com/yashrajsd/pissel/internal/mcp"
 	"github.com/yashrajsd/pissel/internal/ocr"
 	"github.com/yashrajsd/pissel/internal/settings"
@@ -38,6 +39,7 @@ type pendingApproval struct {
 // Server serves the embedded Pissel desktop frontend
 // and exposes a localhost-only token-protected REST + SSE API backed by app.Service.
 type Server struct {
+	gif              gifSession
 	updates          *updater.Manager
 	desktop          desktop
 	windowTitle      string
@@ -237,6 +239,12 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
 
 	switch {
+	case path == "/character.png" && r.Method == http.MethodGet:
+		q := r.URL.Query()
+		style := jelly.Style{Color: q.Get("color"), Eyes: q.Get("eyes"), Feature: q.Get("feature")}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		png.Encode(w, jelly.Render(style, q.Get("topic"), q.Get("mood"), false, 240))
 	case path == "/memory" && r.Method == http.MethodPost:
 		s.screenMemory(w, r)
 	case path == "/updates" && s.updates != nil && r.Method == http.MethodPost:
@@ -262,6 +270,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, s.updates.Status())
+	case path == "/gif" && r.Method == http.MethodPost:
+		s.gifRequest(w, r)
 	case path == "/speech":
 		s.speech(w, r)
 	case strings.HasPrefix(path, "/notebooks/"):

@@ -96,6 +96,9 @@ func main() {
 
 	logger := app.NewLogger(cfg.LogLevel, os.Stderr)
 	svc := app.NewService(cfg, path, logger)
+	if *inputPath == "" && !*mcpStdio {
+		svc.Memory.StartIndex(ctx)
+	}
 	defer func() {
 		if err := svc.Close(); err != nil {
 			logger.Warn("OCR engine shutdown error", "err", err)

@@ -16,6 +16,7 @@ import (
 	"github.com/yashrajsd/pissel/internal/capture"
 	"github.com/yashrajsd/pissel/internal/document"
 	"github.com/yashrajsd/pissel/internal/handoff"
+	"github.com/yashrajsd/pissel/internal/jelly"
 	"github.com/yashrajsd/pissel/pkg/models"
 )
 
@@ -92,18 +93,29 @@ func (t *TrayApp) startExplainAsync(command int) {
 				return
 			}
 		}
+		var reaction ai.Reaction
 		if !runCard(t.ctx, res.ScreenRegion, res.DPIScale, c.Model, cfg.ReducedMotion, debug, &s.Chat, s.CopyText, func(ctx context.Context) (string, error) {
 			if mode == inputOCR {
 				if debug {
 					return c.DebugText(ctx, text, key)
 				}
-				return c.ExplainText(ctx, text, key)
+				if cfg.Character.Hidden {
+					return c.ExplainText(ctx, text, key)
+				}
+				answer, r, e := c.ExplainCompanion(ctx, nil, text, key)
+				reaction = r
+				return answer, e
 			}
 			if debug {
 				return c.Debug(ctx, res.Image, key)
 			}
-			return c.Explain(ctx, res.Image, key)
-		}, nil, nil, cardOptions{service: s}) {
+			if cfg.Character.Hidden {
+				return c.Explain(ctx, res.Image, key)
+			}
+			answer, r, e := c.ExplainCompanion(ctx, res.Image, "", key)
+			reaction = r
+			return answer, e
+		}, nil, nil, cardOptions{service: s, reaction: &reaction}) {
 			t.Notify(title, "Could not open the explanation window.")
 		}
 	}()
@@ -135,11 +147,16 @@ func glowPoint(x, y int32, phase float64) explainVertex {
 const explainPaper = 0x1d1917
 
 type cardOptions struct {
+	style       *jelly.Style
+	reaction    *ai.Reaction
+	guide       *guideSession
 	service     *Service
 	book        *bookPicker
 	translation *translationJob
 }
 type explainCard struct {
+	pet                                      *companion
+	guide                                    *guideSession
 	narrator                                 *Service
 	reading                                  uint64
 	language                                 string
@@ -220,7 +237,7 @@ func chooseInput(ctx context.Context, res *document.CaptureResult, cfg Config, t
 		return cfg.CaptureInput, nil
 	}
 	var mode string
-	if !runCard(ctx, res.ScreenRegion, res.DPIScale, title, cfg.ReducedMotion, false, nil, nil, nil, &mode, nil) || mode == "" || ctx.Err() != nil {
+	if !runCard(ctx, res.ScreenRegion, res.DPIScale, title, cfg.ReducedMotion, false, nil, nil, nil, &mode, nil, cardOptions{style: &cfg.Character}) || mode == "" || ctx.Err() != nil {
 		return "", capture.ErrCaptureCancelled
 	}
 	return mode, nil
@@ -230,7 +247,7 @@ func (s *Service) reviewOCR(ctx context.Context, res *document.CaptureResult, cf
 	var text string
 	ok := runCard(ctx, res.ScreenRegion, res.DPIScale, cfg.Explain.Provider, cfg.ReducedMotion, false, nil, nil, func(ctx context.Context) (string, error) {
 		return s.selectionText(ctx, res.Image)
-	}, nil, &text)
+	}, nil, &text, cardOptions{style: &cfg.Character})
 	if !ok || text == "" || ctx.Err() != nil {
 		return "", capture.ErrCaptureCancelled
 	}
@@ -287,6 +304,13 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 		opts = options[0]
 	}
 	c.narrator = opts.service
+	c.guide = opts.guide
+	if c.guide != nil {
+		c.guide.work = work
+		c.title = "Pissel Guide   /   What do you want to do?"
+		c.w = min(px(470), int(work.Right-work.Left))
+		c.h = min(px(246), int(work.Bottom-work.Top))
+	}
 	defer c.stopReading()
 	if opts.translation != nil {
 		c.language = opts.translation.language
@@ -304,11 +328,20 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 	}
 	g := max(1, min(px(3), b.Width/4, b.Height/4))
 	fw, fh := max(1, b.Width), max(1, b.Height)
-	c.frame = create(0x08000000, b.X, b.Y, fw, fh)
+	frameStyle := uintptr(0x08000000)
+	if c.guide != nil {
+		frameStyle |= 0x80020
+	} // layered, transparent to mouse input
+	c.frame = create(frameStyle, b.X, b.Y, fw, fh)
 	if c.frame == 0 {
 		return false
 	}
 	defer procDestroyWindow.Call(c.frame)
+	if c.guide != nil {
+		if ok, _, _ := user32.NewProc("SetLayeredWindowAttributes").Call(c.frame, 0, 255, 2); ok == 0 {
+			return false
+		}
+	}
 	if !shapeExplain(c.frame, fw, fh, px(16), g) {
 		return false
 	}
@@ -334,6 +367,9 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 	c.brush, _, _ = procCreateSolidBrush.Call(explainPaper)
 	if choice == nil {
 		reserved, top := 102, 54
+		if c.guide != nil {
+			reserved, top = 154, 62
+		}
 		if review != nil {
 			reserved, top = 138, 62
 		}
@@ -350,7 +386,10 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 			darkScroll(c.edit)
 		}
 		procSendMessageW.Call(c.edit, wmSetFont, c.font, 0)
-		if review != nil {
+		if c.guide != nil {
+			procSendMessageW.Call(c.edit, 0xcf, 0, 0)
+			procSendMessageW.Call(c.edit, 0xc5, 500, 0)
+		} else if review != nil {
 			setWindowText(c.edit, "Recognizing text locally...")
 		} else if opts.translation != nil {
 			setWindowText(c.edit, "Translating selection...")
@@ -371,17 +410,46 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 	explainWindows.Store(c.panel, c)
 	defer explainWindows.Delete(c.frame)
 	defer explainWindows.Delete(c.panel)
+	if c.guide != nil {
+		c.guide.marked = true
+	}
 	if b.Width > 0 && b.Height > 0 {
 		procShowWindow.Call(c.frame, 4)
 	}
 	procShowWindow.Call(c.panel, swShow)
 	procSetForegroundWin.Call(c.panel)
+	if opts.service != nil {
+		style := opts.service.Config().Character
+		opts.style = &style
+	}
+	if opts.style != nil && !opts.style.Hidden {
+		topic, mood := "general", "thinking"
+		switch {
+		case c.guide != nil:
+			mood = "curious"
+		case debug || model == "Debug mode":
+			topic = "code"
+		case c.book != nil:
+			topic, mood = "study", "focused"
+		case opts.translation != nil || strings.HasPrefix(model, "Translate to "):
+			topic = "language"
+		}
+		c.pet = newCompanion(c, *opts.style, work, reduced, topic, mood)
+		if c.pet != nil && c.guide == nil {
+			c.pet.avoid = bounds
+		}
+		if c.pet != nil {
+			defer procDestroyWindow.Call(c.pet.hwnd)
+		}
+	}
 	type response struct {
 		text string
 		err  error
 	}
 	result := make(chan response, 1)
-	if choice == nil {
+	if c.guide != nil {
+		user32.NewProc("SetFocus").Call(c.edit)
+	} else if choice == nil {
 		go func() { answer, err := ask(ctx); result <- response{answer, err} }()
 	}
 	var wheel int
@@ -397,6 +465,10 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 		}
 		if ctx.Err() != nil || (msg.message == 0x100 && msg.wParam == 27) {
 			break
+		}
+		if c.guide != nil && msg.message == 0x100 && msg.wParam == 13 {
+			c.guide.action(c, "next")
+			continue
 		}
 		if choice != nil && msg.message == 0x100 {
 			buttons := c.buttons()
@@ -464,6 +536,9 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 					procInvalidateRect.Call(c.panel, 0, 0)
 				}
 			}
+			if c.guide != nil {
+				c.guide.tick(c)
+			}
 			if c.book != nil && c.bookTick() {
 				break
 			}
@@ -478,6 +553,18 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 				}
 				procInvalidateRect.Call(c.panel, 0, 0)
 			case r := <-result:
+				if c.pet != nil {
+					switch {
+					case r.err != nil:
+						c.pet.react(c.pet.topic, "concerned")
+					case debug:
+						c.pet.react("code", "focused")
+					case opts.reaction != nil:
+						c.pet.react(opts.reaction.Topic, opts.reaction.Mood)
+					default:
+						c.pet.react(c.pet.topic, "happy")
+					}
+				}
 				if r.err != nil {
 					r.text = r.err.Error()
 				} else {
@@ -496,7 +583,10 @@ func runCard(parent context.Context, b models.BoundingBox, scale float64, model 
 				procInvalidateRect.Call(c.panel, 0, 0)
 			default:
 			}
-			if !reduced && len(c.translated) == 0 {
+			if c.pet != nil {
+				c.pet.tick(c.panel)
+			}
+			if !reduced && len(c.translated) == 0 && (c.guide == nil || c.guide.marked) {
 				c.phase += 0.07
 				procInvalidateRect.Call(c.frame, 0, 0)
 			}
@@ -568,12 +658,17 @@ func explainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			if hwnd == c.frame {
 				return ^uintptr(0)
 			}
+		case 0x201:
+			if c.guide != nil && hwnd == c.panel && int(int16(lp>>16)) < c.px(50) && c.hit(int(int16(lp)), int(int16(lp>>16))) == 0 {
+				procSendMessageW.Call(hwnd, 0xa1, 2, 0)
+				return 0
+			}
 		case 0x138, 0x133:
 			setInk.Call(wp, 0xfff4ed)
 			setPaper.Call(wp, explainPaper)
 			return c.brush
 		case 0x200:
-			if hwnd == c.panel && (c.review != nil || c.choice != nil || c.debug && c.chat != nil) {
+			if hwnd == c.panel && (c.guide != nil || c.review != nil || c.choice != nil || c.debug && c.chat != nil) {
 				n := c.hit(int(int16(lp)), int(int16(lp>>16)))
 				if c.book != nil && c.book.seconds > 0 && n > 0 && c.buttons()[n-1].id == "books" {
 					c.book.seconds = 0
@@ -587,7 +682,7 @@ func explainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		case wmLButtonUp:
 			x, y := int(int16(lp)), int(int16(lp>>16))
 			if hwnd == c.panel {
-				if c.review != nil || c.choice != nil || c.debug && c.chat != nil {
+				if c.guide != nil || c.review != nil || c.choice != nil || c.debug && c.chat != nil {
 					c.click(x, y)
 					return 0
 				}
@@ -649,7 +744,7 @@ func (c *explainCard) paint(hwnd, dc uintptr) {
 		procSelectObject.Call(dc, old)
 	}
 	px := c.px
-	if c.review != nil || c.choice != nil || c.debug && c.chat != nil {
+	if c.guide != nil || c.review != nil || c.choice != nil || c.debug && c.chat != nil {
 		c.paintDebug(dc, label)
 		return
 	}

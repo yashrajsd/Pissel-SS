@@ -36,7 +36,7 @@ func chooseNotebook(ctx context.Context, res *document.CaptureResult, cfg Config
 		// Keep existing auto-add, with a short opportunity to switch or cancel.
 		p.seconds = 3
 	}
-	if !runCard(ctx, res.ScreenRegion, res.DPIScale, "Study note", cfg.ReducedMotion, false, nil, nil, nil, &mode, nil, cardOptions{book: p}) || mode == "" || ctx.Err() != nil {
+	if !runCard(ctx, res.ScreenRegion, res.DPIScale, "Study note", cfg.ReducedMotion, false, nil, nil, nil, &mode, nil, cardOptions{book: p, style: &cfg.Character}) || mode == "" || ctx.Err() != nil {
 		return "", "", capture.ErrCaptureCancelled
 	}
 	if mode == "new-book" {

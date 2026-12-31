@@ -67,6 +67,9 @@ var _ document.CaptureProvider = (*Win32Capture)(nil)
 // captureRawBGRA captures region into a tightly packed top-down BGRA byte slice.
 // No files are written to disk.
 func captureRawBGRA(region models.BoundingBox) ([]byte, error) {
+	return grabBGRA(region, false)
+}
+func grabBGRA(region models.BoundingBox, cursor bool) ([]byte, error) {
 	if region.Width <= 0 || region.Height <= 0 {
 		return nil, ErrEmptySelection
 	}
@@ -122,6 +125,9 @@ func captureRawBGRA(region models.BoundingBox) ([]byte, error) {
 	)
 	if ok == 0 {
 		return nil, fmt.Errorf("BitBlt failed: %w", err)
+	}
+	if cursor {
+		paintCursor(memDC, region)
 	}
 	procGdiFlush.Call()
 
@@ -226,4 +232,47 @@ func cropBGRAToNRGBA(fullBGRA []byte, fullW, fullH int, rect models.BoundingBox)
 
 func makeUTF16Ptr(s string) (*uint16, error) {
 	return syscall.UTF16PtrFromString(s)
+}
+
+// Draw the native pointer only for animated recordings.
+func paintCursor(dc uintptr, box models.BoundingBox) {
+	var c struct {
+		Size, Flags uint32
+		Handle      uintptr
+		X, Y        int32
+	}
+	c.Size = uint32(unsafe.Sizeof(c))
+	ok, _, _ := user32.NewProc("GetCursorInfo").Call(uintptr(unsafe.Pointer(&c)))
+	if ok == 0 || c.Flags&1 == 0 {
+		return
+	}
+	var icon struct {
+		IsIcon, HotX, HotY uint32
+		Mask, Color        uintptr
+	}
+	ok, _, _ = user32.NewProc("GetIconInfo").Call(c.Handle, uintptr(unsafe.Pointer(&icon)))
+	if ok == 0 {
+		return
+	}
+	if icon.Mask != 0 {
+		defer procDeleteObject.Call(icon.Mask)
+	}
+	if icon.Color != 0 {
+		defer procDeleteObject.Call(icon.Color)
+	}
+	x, y := int(c.X)-box.X-int(icon.HotX), int(c.Y)-box.Y-int(icon.HotY)
+	user32.NewProc("DrawIconEx").Call(dc, uintptr(x), uintptr(y), c.Handle, 0, 0, 0, 0, 3)
+}
+func (c *Win32Capture) GIFRegion(ctx context.Context, region models.BoundingBox) (*document.CaptureResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pixels, err := grabBGRA(region, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := 0; i < len(pixels); i += 4 {
+		pixels[i], pixels[i+2], pixels[i+3] = pixels[i+2], pixels[i], 255
+	}
+	return &document.CaptureResult{Image: &image.NRGBA{Pix: pixels, Stride: region.Width * 4, Rect: image.Rect(0, 0, region.Width, region.Height)}, ScreenRegion: region}, nil
 }

@@ -35,7 +35,7 @@ func (t *TrayApp) applyShortcuts(cfg Config) error {
 }
 
 func (t *TrayApp) refreshShortcuts(hwnd uintptr, cfg Config, startup bool) error {
-	commands := [...]int{menuCapture, menuExplain, menuDebug, menuStudy, menuTranslate}
+	commands := [...]int{menuCapture, menuExplain, menuDebug, menuStudy, menuTranslate, menuGuide}
 	next := make(map[uintptr]int)
 	// Reserve new combinations first. Swapping existing ones only changes the
 	// dispatch map, so a failed update cannot strand a partially changed layout.

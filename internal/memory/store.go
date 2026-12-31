@@ -26,14 +26,17 @@ type Entry struct {
 	Text string
 }
 type Store struct {
-	mu      sync.Mutex
-	dir     string
-	index   map[string]Entry
-	vectors map[string][]passage
-	lexical map[string]string
+	mu        sync.Mutex
+	dir       string
+	index     map[string]Entry
+	vectors   map[string][]passage
+	lexical   map[string]string
+	persisted map[string]bool
+	wake      chan struct{}
+	pins      map[string]bool
 }
 
-func New(dir string) *Store { return &Store{dir: dir} }
+func New(dir string) *Store { return &Store{dir: dir, wake: make(chan struct{}, 1)} }
 func (s *Store) enabled() bool {
 	if s.dir == "" {
 		return false
@@ -53,7 +56,14 @@ func (s *Store) Enable(on bool) error {
 		if err := os.MkdirAll(s.dir, 0700); err != nil {
 			return err
 		}
-		return os.WriteFile(marker, nil, 0600)
+		if err := os.WriteFile(marker, nil, 0600); err != nil {
+			return err
+		}
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+		return nil
 	}
 	if !s.enabled() {
 		return nil
@@ -116,7 +126,12 @@ func (s *Store) Save(at time.Time, text string, img image.Image) error {
 	if s.index != nil {
 		s.index[e.ID] = e
 		delete(s.vectors, e.ID)
+		delete(s.persisted, e.ID)
 		delete(s.lexical, e.ID)
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 	return nil
 }
@@ -171,6 +186,8 @@ func (s *Store) Delete(id string) error {
 	if err := os.Remove(s.path(id)); err != nil {
 		return err
 	}
+	// A stale pin is harmless and can be cleaned up on the next clear.
+	_ = s.forgetPin(id)
 	delete(s.index, id)
 	delete(s.lexical, id)
 	return nil
@@ -213,13 +230,18 @@ type Hit struct {
 	Entry
 	Score   int
 	Snippet string
+	Pinned  bool
 }
 
-func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, error) {
+func (s *Store) Search(q, id string, ask bool, offset int, pinnedOnly ...bool) ([]Hit, int, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(); err != nil {
 		return nil, 0, 0, err
+	}
+	pinErr := s.loadPins()
+	if pinErr != nil && len(pinnedOnly) > 0 && pinnedOnly[0] {
+		return nil, 0, 0, pinErr
 	}
 	q = strings.ToLower(strings.TrimSpace(q))
 	words := terms(q)
@@ -271,8 +293,8 @@ func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, err
 	var query vector
 	if len(strings.Join(semantic, " ")) >= 3 {
 		query = embed(strings.Join(semantic, " "))
-		if query != (vector{}) {
-			s.syncVectors()
+		if query != (vector{}) && id == "" {
+			s.syncVectors(0)
 		}
 	}
 	hits := []Hit{}
@@ -281,6 +303,9 @@ func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, err
 	}
 	hasVector := query != (vector{})
 	for _, e := range s.index {
+		if len(pinnedOnly) > 0 && pinnedOnly[0] && !s.pins[e.ID] {
+			continue
+		}
 		if id != "" && e.ID != id {
 			continue
 		}
@@ -313,6 +338,9 @@ func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, err
 		best := 0
 		if hasVector {
 			rows := s.vectors[e.ID]
+			if id != "" {
+				rows = passages(e.Text)
+			}
 			for i := range rows {
 				if x := dot(&query, &rows[i].Vec); x > similarity {
 					similarity = x
@@ -326,7 +354,16 @@ func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, err
 		if id == "" && q != "" && !exact && !full && similarity < 0.34 && !(ask && (matched > 0 || len(keys) == 0)) {
 			continue
 		}
-		score := int(similarity*1000) + matched*300/max(1, len(keys))
+		// Reward coverage and nearby terms while capping repeated OCR words.
+		proximity := 0
+		if matched > 1 {
+			for _, word := range keys {
+				if strings.Contains(hay, word) && best < len(e.Text) && strings.Contains(strings.ToLower(e.Text[best:min(len(e.Text), best+240)]), word) {
+					proximity += 30
+				}
+			}
+		}
+		score := int(similarity*1000) + matched*300/max(1, len(keys)) + proximity
 		if exact {
 			score += 1400
 		} else if full {
@@ -344,7 +381,7 @@ func (s *Store) Search(q, id string, ask bool, offset int) ([]Hit, int, int, err
 			end--
 		}
 		snippet := e.Text[start:end]
-		hits = append(hits, Hit{e, score, snippet})
+		hits = append(hits, Hit{Entry: e, Score: score, Snippet: snippet, Pinned: s.pins[e.ID]})
 	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Score != hits[j].Score {
@@ -374,8 +411,13 @@ func (s *Store) Clear() error {
 		return err
 	}
 	s.vectors = nil
+	s.persisted = nil
 	s.lexical = nil
 	s.index = nil
+	if err := os.Remove(s.pinsPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	s.pins = nil
 	for _, f := range files {
 		id, ok := strings.CutSuffix(f.Name(), ".psm")
 		if ok && valid(id) && f.Type().IsRegular() {

@@ -11,6 +11,7 @@ export function renderMemory(root, { state, actions }) {
  <button class="btn btn-primary">Enable Screen Memory</button></div>
  <div class="mem-library" hidden>
  <form><input type="search" aria-label="Search memory or ask a question" placeholder="Search by meaning, keyword or date…" maxlength="500" autocomplete="off"><button class="btn" type="submit">Ask AI</button></form>
+ <button class="btn btn-sm" id="mem-pinned" type="button" aria-pressed="false">☆ Pinned</button>
  <div class="mem-info"><span></span><details><summary>Privacy & AI</summary>
  <p>Keyword and semantic search run on this PC. Only your question and reviewed text excerpts go to your configured AI provider when you press Send. Screenshots stay local.</p>
  <button class="btn btn-sm" id="mem-clear">Clear archive</button></details></div>
@@ -26,14 +27,26 @@ export function renderMemory(root, { state, actions }) {
     list = get(".mem-list"),
     answer = get("article"),
     more = get("#mem-more");
-  let timer,
+  let timer, indexTimer,
     request,
     enabled,
     dialog,
     offset = 0,
     askMode = false;
   const life = new AbortController();
+  const pinFilter = get("#mem-pinned");
+  function paintFilter() {
+    pinFilter.setAttribute("aria-pressed", String(!!state.memoryPinned));
+    pinFilter.textContent = state.memoryPinned ? "★ Pinned" : "☆ Pinned";
+  }
+  paintFilter();
+  pinFilter.onclick = () => {
+    state.memoryPinned = !state.memoryPinned;
+    paintFilter();
+    load();
+  };
   state.closeMemory = () => {
+    clearTimeout(indexTimer);
     clearTimeout(timer);
     life.abort();
     request?.abort();
@@ -156,9 +169,25 @@ export function renderMemory(root, { state, actions }) {
     dialog = d;
     d.className = "ask-sheet memory-preview";
     d.innerHTML = `<header><strong>${esc(new Date(hit.At).toLocaleString())}</strong><button class="btn btn-sm">Close</button></header>
- <img alt="Archived screenshot"><p>Loading…</p><div class="btn-row"><button class="btn" disabled>Copy text</button><button class="btn">Delete</button></div>
+ <img alt="Archived screenshot"><p>Loading…</p><div class="btn-row"><button class="btn" disabled>Copy text</button><button class="btn">Delete</button><button class="btn" id="preview-pin"></button></div>
  <form><input aria-label="Question about this capture" placeholder="Ask about this screenshot" maxlength="500" required><button class="btn">Ask AI</button></form><article role="status"></article>`;
-    const [close, copy, del] = d.querySelectorAll("button");
+    const [close, copy, del, pin] = d.querySelectorAll("button");
+    let pinned = !!hit.Pinned;
+    function paintPin() {
+      pin.textContent = pinned ? "★ Unpin" : "☆ Pin";
+      pin.setAttribute("aria-pressed", String(pinned));
+    }
+    paintPin();
+    pin.onclick = async () => {
+      pin.disabled = true;
+      try {
+        await send({ action: "pin", id: hit.ID, pinned: !pinned });
+        pinned = !pinned;
+        paintPin();
+        load();
+      } catch (err) { d.querySelector("article").textContent = err.message; }
+      finally { pin.disabled = false; }
+    };
     close.onclick = () => d.close();
     del.onclick = () => {
       d.close();
@@ -231,7 +260,7 @@ export function renderMemory(root, { state, actions }) {
         {
           action: ask ? "ask" : "search",
           query: query.value,
-
+          pinnedOnly: !!state.memoryPinned,
           offset,
         },
         signal,
@@ -242,7 +271,22 @@ export function renderMemory(root, { state, actions }) {
       toggle.hidden = library.hidden = !start.hidden;
       toggle.textContent = enabled ? "Pause saving" : "Resume saving";
       get(".mem-info span").textContent =
-        (enabled ? "On this PC" : "Saving paused") + " · " + r.count + " saved";
+        (enabled ? "On this PC" : "Saving paused") + " · " + r.count + " saved" +
+        (r.indexed < r.count ? " · Indexing in background" : "");
+      clearTimeout(indexTimer);
+      if (r.indexed < r.count) {
+        const poll = async () => {
+          try {
+            const progress = await send({ action: "status" });
+            if (life.signal.aborted) return;
+            if (progress.indexed >= r.count) {
+              get(".mem-info span").textContent =
+                (enabled ? "On this PC" : "Saving paused") + " · " + r.count + " saved";
+            } else indexTimer = setTimeout(poll, 3000);
+          } catch (_) { /* Retry on the next search. */ }
+        };
+        indexTimer = setTimeout(poll, 3000);
+      }
 
       status.textContent =
         !r.items.length && start.hidden
@@ -251,10 +295,11 @@ export function renderMemory(root, { state, actions }) {
             : "Your next capture will appear here."
           : "";
       if (ask && r.items.length) review(answer, query.value, r.items, signal);
+      else if (ask) status.textContent = "No relevant captures found. Try a different question.";
       r.items.forEach((hit, i) => {
         const row = document.createElement("button");
         const lines = hit.Snippet.trim().split(/\s*\n\s*/);
-        row.innerHTML = `<span><strong>${ask ? "[" + (i + 1) + "] " : ""}${esc(lines[0] || "Screenshot")}</strong><small>${esc(lines.slice(1, 4).join(" "))}</small></span><time>${esc(new Date(hit.At).toLocaleString())}</time>`;
+        row.innerHTML = `<span><strong>${hit.Pinned ? "★ " : ""}${ask ? "[" + (i + 1) + "] " : ""}${esc(lines[0] || "Screenshot")}</strong><small>${esc(lines.slice(1, 4).join(" "))}</small></span><time>${esc(new Date(hit.At).toLocaleString())}</time>`;
         row.onclick = () => open(hit);
         list.append(row);
       });

@@ -27,6 +27,7 @@ func TestLiveShortcutSwap(t *testing.T) {
 		}
 	}()
 	cfg := DefaultConfig()
+	cfg.GuideHotkey = "Ctrl+Alt+Shift+F16"
 	cfg.TranslateHotkey = "Ctrl+Alt+Shift+F23"
 	cfg.Explain.Enabled = true
 	cfg.Hotkey, cfg.ExplainHotkey, cfg.DebugHotkey, cfg.StudyHotkey = "Ctrl+Alt+Shift+F17", "Ctrl+Alt+Shift+F18", "Ctrl+Alt+Shift+F19", "Ctrl+Alt+Shift+F20"
@@ -46,12 +47,12 @@ func TestLiveShortcutSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer procUnregisterHotKey.Call(hwnd, 99)
-	if tray.refreshShortcuts(hwnd, next, false) == nil || len(tray.bindings) != 5 || tray.bindings[first] != menuDebug {
+	if tray.refreshShortcuts(hwnd, next, false) == nil || len(tray.bindings) != len(cfg.shortcuts()) || tray.bindings[first] != menuDebug {
 		t.Fatal("failed to preserve working bindings")
 	}
 	cfg.Hotkey = next.Hotkey
 	cfg.Explain.Enabled = false
-	if err := tray.refreshShortcuts(hwnd, cfg, false); err != nil || len(tray.bindings) != 5 {
+	if err := tray.refreshShortcuts(hwnd, cfg, false); err != nil || len(tray.bindings) != len(cfg.shortcuts()) {
 		t.Fatal(err, tray.bindings)
 	}
 }
@@ -66,6 +67,7 @@ func TestChangedShortcutDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := DefaultConfig()
+	cfg.GuideHotkey = "Ctrl+Alt+Shift+F16"
 	cfg.TranslateHotkey = "Ctrl+Alt+Shift+F23"
 	cfg.Explain.Enabled = false
 	cfg.Hotkey, cfg.ExplainHotkey, cfg.DebugHotkey, cfg.StudyHotkey = "Ctrl+Alt+Shift+F17", "Ctrl+Alt+Shift+F18", "Ctrl+Alt+Shift+F19", "Ctrl+Alt+Shift+F20"
