@@ -1,3 +1,4 @@
+import { commandGrid } from "../components/commands.js";
 import {renderHero} from "../components/shell.js";
 import { bindSpeech } from "../components/speech.js";
 import { showToast, escapeHTML as esc, formatRelative, icons } from "../components/ui.js";
@@ -48,6 +49,7 @@ export function renderDashboard(container, { state, actions }) {
       </section>
       </div>
       `:""}
+      ${commandGrid(config,status)}
       <details class="fold" id="workspace-details"><summary>Capture settings & activity</summary>
           <div class="section-heading"><span>Capture preferences</span></div>
           <button type="button" class="preference-link" data-setting="auto_copy">
@@ -84,18 +86,33 @@ export function renderDashboard(container, { state, actions }) {
       </details>
     </div>`;
   const click = (selector, fn) => container.querySelector(selector)?.addEventListener("click", fn);
-  const translate = async () => {
-    if (!config.explain?.enabled) return actions.showExplainSettings(true);
-    try { await api.startTranslate(); } catch (err) { showToast(err.message, "error"); }
+  const launch = (run, needsAI=true) => async () => {
+    if (needsAI && !config.explain?.enabled) return actions.showExplainSettings(true);
+    try { await run(); } catch (err) { showToast(err.message, "error"); }
   };
+  const commands = {
+    explain: launch(api.startExplain),
+    debug: () => startDebug(state,actions),
+    translate: launch(api.startTranslate),
+    guide: launch(api.startGuide),
+    study: launch(api.startStudy,false),
+    gif: () => actions.navigate("gif"),
+  };
+  for (const card of container.querySelectorAll("[data-command]")) {
+    card.onclick = async () => {
+      card.disabled = true;
+      try { await commands[card.dataset.command](); }
+      finally { card.disabled = false; }
+    };
+  }
   renderHero(container.querySelector("#hero-slot"),{
     status,engine,reduced:config.reduced_motion,hotkey:config.hotkey||"Ctrl+Shift+X",
     manage:()=>actions.navigate("ocr"),
     choices:[
       {label:"Capture",title:config.hotkey,run:()=>actions.triggerCapture()},
-      {label:"Debug",title:config.debug_hotkey||"Ctrl+Alt+Shift+D",run:()=>startDebug(state,actions)},
-      {label:"Translate",title:"Translate to "+(config.translate_language||"English")+" · "+(config.translate_hotkey||"Ctrl+Alt+T"),run:translate},
-      {label:"Explain",title:config.explain?.enabled?"Explain selection · "+(config.explain_hotkey||"Ctrl+Shift+Q"):"Set up Screen Explain",run:()=>config.explain?.enabled?api.startExplain().catch(err=>showToast(err.message,"error")):actions.showExplainSettings(true)},
+      {label:"Debug",title:config.debug_hotkey||"Ctrl+Alt+Shift+D",run:commands.debug},
+      {label:"Translate",title:"Translate to "+(config.translate_language||"English")+" · "+(config.translate_hotkey||"Ctrl+Alt+T"),run:commands.translate},
+      {label:"Explain",title:config.explain?.enabled?"Explain selection · "+(config.explain_hotkey||"Ctrl+Shift+Q"):"Set up Screen Explain",run:commands.explain},
       {label:"Notebooks",title:"Open notebooks",run:()=>actions.navigate("notebooks")}
     ]
   });

@@ -25,7 +25,7 @@ type companion struct {
 	topic, mood            string
 	reduced, closed, dirty bool
 	frames                 [2][]byte
-	start                  time.Time
+	start, changed         time.Time
 	last                   winPoint
 }
 
@@ -49,6 +49,7 @@ func (p *companion) react(topic, mood string) {
 		return
 	}
 	p.topic, p.mood = topic, mood
+	p.changed = time.Now()
 	p.frames = [2][]byte{}
 	p.dirty = true
 }
@@ -86,11 +87,10 @@ func (p *companion) tick(panel uintptr) {
 			}
 		}
 	}
-	closed := false
-	if !p.reduced {
-		t := time.Since(p.start).Seconds()
-		closed = math.Mod(t, 4.3) > 4.15
-		y -= int32(math.Round(float64(n) * .039 * math.Sin(t*2.6)))
+	offset, closed := p.motion(time.Since(p.start).Seconds(), time.Since(p.changed).Seconds())
+	nx, ny := min(max(p.work.Left, x+offset.X), p.work.Right-n), min(max(p.work.Top, y+offset.Y), p.work.Bottom-n)
+	if a := p.avoid; a.Right <= a.Left || nx+n <= a.Left || nx >= a.Right || ny+n <= a.Top || ny >= a.Bottom {
+		x, y = nx, ny
 	}
 	pt := winPoint{x, y}
 	if p.dirty || p.closed != closed {
@@ -141,4 +141,34 @@ func (p *companion) draw(pt winPoint, closed bool) bool {
 	blend := [4]byte{0, 0, 255, 1}
 	ok, _, _ := petUpdate.Call(p.hwnd, 0, uintptr(unsafe.Pointer(&pt)), uintptr(unsafe.Pointer(&size)), dc, uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blend)), 2)
 	return ok != 0
+}
+
+// Only move the cached sprite. A mood change triggers one short reaction
+// before returning to the slower idle loop.
+func (p *companion) motion(t, elapsed float64) (winPoint, bool) {
+	if p.reduced {
+		return winPoint{}, false
+	}
+	phase := math.Mod(t, 5.8)
+	blink := phase > 2.96 && phase < 3.1 || phase > 5.05 && phase < 5.18
+	dx, dy := .017*math.Sin(t*1.7), -.033*math.Sin(t*2.6)
+	if p.mood == "thinking" {
+		dx = .048 * math.Sin(t*2.3)
+		dy = -.04 * math.Sin(t*4.6)
+	}
+	if elapsed < 1 {
+		u := math.Max(0, elapsed)
+		switch p.mood {
+		case "happy":
+			dy -= .17 * math.Abs(math.Sin(2*math.Pi*u)) * (1 - u)
+		case "concerned":
+			dx += .085 * math.Sin(6*math.Pi*u) * (1 - u) * (1 - u)
+		case "focused":
+			dy += .075 * math.Sin(4*math.Pi*u) * (1 - u)
+		case "curious":
+			dx -= .085 * math.Sin(math.Pi*u)
+			dy -= .075 * math.Sin(math.Pi*u)
+		}
+	}
+	return winPoint{int32(math.Round(dx * float64(p.size))), int32(math.Round(dy * float64(p.size)))}, blink
 }

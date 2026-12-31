@@ -28,6 +28,8 @@ func ShowResultWindow(context.Context, *Service, *CaptureRecord, func()) error {
 }
 
 func (*TrayApp) RequestTranslate() bool { return false }
+func (*TrayApp) RequestStudy() bool     { return false }
+func (*TrayApp) RequestGuide() bool     { return false }
 func (*TrayApp) RequestDebug() bool     { return false }
 func (*TrayApp) RequestExplain() bool   { return false }
 

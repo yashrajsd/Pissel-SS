@@ -216,3 +216,35 @@ func TestDebugCaptureRequiresConsent(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestDashboardCommands(t *testing.T) {
+	cfg := app.DefaultConfig()
+	cfg.Explain.Enabled = false
+	svc := app.NewService(cfg, "", nil)
+	srv := NewServer(svc, nil, nil)
+	called := ""
+	srv.SetStudyHandler(func() bool { called = "study"; return true })
+	srv.SetGuideHandler(func() bool { called = "guide"; return true })
+	check := func(name, token string, want int, command string) {
+		t.Helper()
+		called = ""
+		req := httptest.NewRequest("POST", "/api/"+name, nil)
+		req.Header.Set("X-Pixel-Token", token)
+		w := httptest.NewRecorder()
+		srv.handleAPI(w, req)
+		if w.Code != want || called != command {
+			t.Fatal(name, w.Code, called)
+		}
+	}
+	check("study", "", 401, "")
+	check("guide", "", 401, "")
+	check("study", srv.Token(), 202, "study")
+	check("guide", srv.Token(), 403, "")
+	cfg.Explain.Enabled = true
+	cfg.Explain.Model = "mock"
+	cfg.Explain.Provider = "ollama"
+	if err := svc.UpdateConfig(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	check("guide", srv.Token(), 202, "guide")
+}

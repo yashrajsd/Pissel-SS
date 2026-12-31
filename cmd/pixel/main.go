@@ -145,6 +145,8 @@ func main() {
 	uiSrv.SetDebugHandler(tray.RequestDebug)
 	uiSrv.SetExplainHandler(tray.RequestExplain)
 	uiSrv.SetTranslateHandler(tray.RequestTranslate)
+	uiSrv.SetStudyHandler(tray.RequestStudy)
+	uiSrv.SetGuideHandler(tray.RequestGuide)
 	_, err = uiSrv.Start(ctx)
 	if err != nil {
 		logger.Error("failed to start desktop UI server", "err", err)

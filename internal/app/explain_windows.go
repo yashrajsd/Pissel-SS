@@ -21,6 +21,8 @@ import (
 )
 
 // Queue work on the tray thread so shutdown and the capture wait group stay serialized.
+func (t *TrayApp) RequestStudy() bool     { return t.requestCommand(menuStudy) }
+func (t *TrayApp) RequestGuide() bool     { return t.requestCommand(menuGuide) }
 func (t *TrayApp) RequestDebug() bool     { return t.requestCommand(menuDebug) }
 func (t *TrayApp) RequestExplain() bool   { return t.requestCommand(menuExplain) }
 func (t *TrayApp) RequestTranslate() bool { return t.requestCommand(menuTranslate) }

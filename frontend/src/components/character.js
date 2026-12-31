@@ -6,17 +6,23 @@ const reactions = {
   Translate:["language","happy"], Design:["creative","curious"], Error:["general","concerned"]
 };
 
-function source(style={}, scene="Hello") {
+export function characterSource(style={}, scene="Hello") {
   const [topic,mood]=reactions[scene];
   const {color="ff6386",eyes="mono",feature="nub"}=style;
   return "/api/character.png?"+new URLSearchParams({token:api.token,color,eyes,feature,topic,mood});
+}
+
+// Two local frames share the same pose. Keep both decoded for instant blinks.
+export function jellyFrames(style, scene="Hello") {
+  const url=characterSource(style,scene);
+  return `<span class="jelly-frames" aria-hidden="true"><img alt="" src="${url}"><img alt="" src="${url}&blink=1"></span>`;
 }
 
 export function showCharacter(style={}) {
   const img=document.querySelector("#dock-jelly");
   if (!img) return;
   img.hidden=!!style.hidden;
-  if (!img.hidden && img.getAttribute("src")!==source(style)) img.src=source(style);
+  if (!img.hidden && img.querySelector("img")?.getAttribute("src")!==characterSource(style)) img.innerHTML=jellyFrames(style);
 }
 
 export function characterMenu(style={}) {
@@ -26,10 +32,10 @@ export function characterMenu(style={}) {
       ${Object.entries(items).map(([value,label])=>`<label><input type="radio" name="jelly_${name}" value="${value}" ${(style[name]||fallback)===value?"checked":""}><span>${label}</span></label>`).join("")}
     </div></fieldset>`;
   return `<details class="card settings-group jelly-settings">
-    <summary><img alt="" width="40" height="40" src="${source(style)}"><span>Character customization</span></summary>
+    <summary><img alt="" width="40" height="40" src="${characterSource(style)}"><span>Character customization</span></summary>
     <div class="jelly-layout">
       <div class="jelly-stage">
-        <img class="jelly-float" width="152" height="152" alt="Jelly character preview" src="${source(style)}">
+        <span class="jelly-float" role="img" aria-label="Jelly character preview">${jellyFrames(style)}</span>
         <select class="select" name="jelly_scene" aria-label="Preview reaction">
           ${Object.keys(reactions).map(label=>`<option>${label}</option>`).join("")}
         </select>
@@ -53,8 +59,8 @@ export function bindCharacter(form) {
   const read=()=>({color:f.jelly_color.value.slice(1),eyes:f.jelly_eyes.value,feature:f.jelly_feature.value,hidden:!f.jelly_visible.checked});
   const update=()=>{
     const style=read();
-    menu.querySelector(".jelly-stage img").src=source(style,f.jelly_scene.value);
-    menu.querySelector("summary img").src=source(style);
+    menu.querySelector(".jelly-stage .jelly-float").innerHTML=jellyFrames(style,f.jelly_scene.value);
+    menu.querySelector("summary img").src=characterSource(style);
     for(const b of menu.querySelectorAll("[data-tint]")) b.setAttribute("aria-pressed",String(b.dataset.tint===style.color));
   };
   for(const b of menu.querySelectorAll("[data-tint]")) b.onclick=()=>{f.jelly_color.value="#"+b.dataset.tint;update();};

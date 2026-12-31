@@ -1,16 +1,12 @@
-// Windows uses its own square tile, independent of the in-app wordmark.
-import {writeFileSync} from "node:fs"
-const rows = [
-    "00111000",
-    "01111110",
-    "11000111",
-    "11000111",
-    "11111110",
-    "11111000",
-    "11000000",
-    "11000000",
-  ];
+// Use the same Jelly artwork as the app, including the small Windows tray sizes.
+import { execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+import { writeFileSync } from "node:fs"
 const sizes=[16,20,24,32,40,48,64,96,128,256]
+const pixels=execFileSync("go",["run","icon.go",...sizes.map(String)],{
+  cwd:fileURLToPath(new URL(".",import.meta.url))
+})
+let pixelOffset=0
 const header=Buffer.alloc(6+16*sizes.length)
 header.writeUInt16LE(1,2)
 header.writeUInt16LE(sizes.length,4)
@@ -25,16 +21,12 @@ const frames=sizes.map((n,i)=>{
  frame.writeUInt16LE(1,12)
  frame.writeUInt16LE(32,14)
  frame.writeUInt32LE(n*n*4,20)
- const radius=n*.23, pad=Math.round(n*.16)
- const cell=x=>Math.floor((x+.5-pad)*8/(n-2*pad))
  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-   const dx=Math.max(0,Math.abs(x+.5-n/2)-n/2+radius)
-   const dy=Math.max(0,Math.abs(y+.5-n/2)-n/2+radius)
-   const alpha=Math.round(255*Math.min(1,Math.max(0,radius+.5-Math.hypot(dx,dy))))
    const bottom=n-y-1
-   if(!alpha){frame[mask+bottom*stride+(x>>3)]|=128>>(x%8);continue}
-   const white=rows[cell(y)]?.[cell(x)]==="1"
-   frame.writeUInt32LE(alpha*0x1000000+(white?0xffffff:0xff5a00),40+4*(bottom*n+x))
+   const argb=pixels.readUInt32LE(pixelOffset)
+   pixelOffset+=4
+   if(!(argb>>>24))frame[mask+bottom*stride+(x>>3)]|=128>>(x%8)
+   frame.writeUInt32LE(argb,40+4*(bottom*n+x))
  }
  const entry=6+i*16
  header[entry]=header[entry+1]=n%256

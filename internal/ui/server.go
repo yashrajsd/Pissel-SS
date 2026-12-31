@@ -50,6 +50,8 @@ type Server struct {
 	requestDebug     func() bool
 	requestExplain   func() bool
 	requestTranslate func() bool
+	requestStudy     func() bool
+	requestGuide     func() bool
 
 	mu         sync.Mutex
 	httpServer *http.Server
@@ -80,6 +82,8 @@ func NewServer(svc *app.Service, frontendFS fs.FS, logger *slog.Logger) *Server 
 }
 
 // SetDebugHandler connects the authenticated UI to the tray before Start.
+func (s *Server) SetStudyHandler(fn func() bool)     { s.requestStudy = fn }
+func (s *Server) SetGuideHandler(fn func() bool)     { s.requestGuide = fn }
 func (s *Server) SetDebugHandler(fn func() bool)     { s.requestDebug = fn }
 func (s *Server) SetExplainHandler(fn func() bool)   { s.requestExplain = fn }
 func (s *Server) SetTranslateHandler(fn func() bool) { s.requestTranslate = fn }
@@ -244,7 +248,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		style := jelly.Style{Color: q.Get("color"), Eyes: q.Get("eyes"), Feature: q.Get("feature")}
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "private, max-age=3600")
-		png.Encode(w, jelly.Render(style, q.Get("topic"), q.Get("mood"), false, 240))
+		png.Encode(w, jelly.Render(style, q.Get("topic"), q.Get("mood"), q.Get("blink") == "1", 240))
 	case path == "/memory" && r.Method == http.MethodPost:
 		s.screenMemory(w, r)
 	case path == "/updates" && s.updates != nil && r.Method == http.MethodPost:
@@ -319,23 +323,27 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.handleState(w)
 	case path == "/events" && r.Method == http.MethodGet:
 		s.handleEvents(w, r)
-	case (path == "/explain" || path == "/debug" || path == "/translate") && r.Method == http.MethodPost:
-		if !s.svc.Config().Explain.Enabled {
+	case (path == "/explain" || path == "/debug" || path == "/translate" || path == "/guide" || path == "/study") && r.Method == http.MethodPost:
+		if path != "/study" && !s.svc.Config().Explain.Enabled {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Enable Screen Explain in Settings first."})
 			return
 		}
-		handler := s.requestDebug
-		if path == "/explain" {
-			handler = s.requestExplain
+		handler := map[string]func() bool{"/explain": s.requestExplain, "/debug": s.requestDebug, "/translate": s.requestTranslate, "/study": s.requestStudy, "/guide": s.requestGuide}[path]
+		if handler != nil {
+			// The shortcut normally runs over another app. Reveal it before the tray
+			// freezes the screen or looks up the foreground window for Guide.
+			s.desktop.mu.Lock()
+			window := s.desktop.window
+			s.desktop.mu.Unlock()
+			window.minimize()
+			if handler() {
+				writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+				return
+			}
+			window.focus()
 		}
-		if path == "/translate" {
-			handler = s.requestTranslate
-		}
-		if handler == nil || !handler() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The tray is not ready. Try again shortly."})
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "The tray is not ready. Try again shortly."})
+		return
 	case path == "/capture" && r.Method == http.MethodPost:
 		s.handleTriggerCapture(w, r)
 	case strings.HasPrefix(path, "/captures/"):
